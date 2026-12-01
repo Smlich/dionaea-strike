@@ -475,7 +475,7 @@ export function AdminConfigModal({ config, onSave, onUnlocksChanged, onClose }: 
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white cursor-pointer"
                   >
                     <Unlock className="w-3.5 h-3.5" />
-                    <span>Desbloquear Todas (8 + 5 Mascotas)</span>
+                    <span>Desbloquear Todas (8 + 6 Mascotas)</span>
                   </button>
                   <button
                     type="button"

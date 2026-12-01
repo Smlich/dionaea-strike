@@ -5,20 +5,26 @@ import { WebAudioSoundManager, type UiSfxKind } from './soundManager';
 interface FakeParam {
   value: number;
   lastTarget?: number;
+  ramps: Array<{ value: number; time: number }>;
+  cancelCount: number;
   setValueAtTime: (v: number, t: number) => void;
   linearRampToValueAtTime: (v: number, t: number) => void;
   exponentialRampToValueAtTime: (v: number, t: number) => void;
   setTargetAtTime: (v: number, t: number, tc: number) => void;
+  cancelScheduledValues: (t: number) => void;
 }
 
 function makeFakeParam(initial = 1): FakeParam {
   const param: FakeParam = {
     value: initial,
+    ramps: [],
+    cancelCount: 0,
     setValueAtTime(v: number) {
       param.value = v;
     },
-    linearRampToValueAtTime(v: number) {
+    linearRampToValueAtTime(v: number, t: number) {
       param.value = v;
+      param.ramps.push({ value: v, time: t });
     },
     exponentialRampToValueAtTime(v: number) {
       param.value = v;
@@ -26,6 +32,9 @@ function makeFakeParam(initial = 1): FakeParam {
     setTargetAtTime(v: number) {
       param.value = v;
       param.lastTarget = v;
+    },
+    cancelScheduledValues() {
+      param.cancelCount += 1;
     },
   };
   return param;
@@ -394,4 +403,32 @@ test('triggered SFX synthesize firing, tiered noise explosions, and all UI inter
   assert.equal(manager.playFireSfx(), false);
   assert.equal(manager.playExplosionSfx('medium'), false);
   assert.equal(manager.playUiSfx('confirm'), false);
+});
+
+test('playMusicLoop with fadeInSec ramps musicGain from 0 and cancels cleanly on manual volume change', async () => {
+  const harness = createFakeAudioContext('running');
+  const manager = new WebAudioSoundManager({
+    createContext: () => harness.ctx,
+    fetchAudioBuffer: async () => makeFakeAudioBuffer(8),
+  });
+
+  manager.setMusicVolume(0.5);
+  manager.playMusicLoop('menu', '/assets/audio/menu-theme.m4a', {
+    gainScale: 0.54,
+    fadeInSec: 1.4,
+    restart: true,
+  });
+  await flushAsync();
+
+  const { musicGain } = manager.getBusNodes();
+  const fakeGain = musicGain as unknown as FakeNode & { gain: FakeParam };
+  assert.ok(fakeGain);
+  assert.equal(fakeGain.gain.ramps.length, 1);
+  assert.ok(Math.abs(fakeGain.gain.ramps[0].value - 0.27) < 1e-6);
+  assert.ok(Math.abs(fakeGain.gain.ramps[0].time - 1.4) < 1e-6);
+
+  const cancelsBefore = fakeGain.gain.cancelCount;
+  manager.setMusicVolume(0.9);
+  assert.ok(fakeGain.gain.cancelCount > cancelsBefore);
+  assert.ok(Math.abs((fakeGain.gain.lastTarget ?? 0) - 0.9 * 0.54) < 1e-6);
 });

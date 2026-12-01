@@ -39,6 +39,7 @@ export type {
   GameConfig,
   GameStatus,
   GlobalHighScoreState,
+  GlobalScoreEntry,
   HighScoreRunEntry,
   HudSnapshot,
   LevelNumber,

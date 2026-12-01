@@ -1,6 +1,6 @@
 export type GameStatus = 'intro' | 'title' | 'playing' | 'paused' | 'level_clear' | 'victory' | 'gameover';
 
-export type PetId = 'batricio' | 'roy' | 'sicario' | 'palito' | 'carpincho';
+export type PetId = 'batricio' | 'roy' | 'sicario' | 'palito' | 'carpincho' | 'tucan';
 
 export type SpeciesId =
   | 'dionaea'
@@ -105,7 +105,7 @@ export interface BossConfig {
 }
 
 export interface PetCatalogItem {
-  id: PetId | 'locked_lv5';
+  id: PetId;
   name: string;
   subtitle: string;
   closeRangeLabel: string;
@@ -149,7 +149,7 @@ export interface GameConfig {
 export type PortalDestination = LandscapeId | 'queen_mothership';
 
 export interface PortalSequenceState {
-  phase: 'forming' | 'entering' | 'exiting';
+  phase: 'forming' | 'entering' | 'closing' | 'exiting';
   x: number;
   y: number;
   radius: number;
@@ -231,6 +231,7 @@ export type PlayerProjectileKind =
   | 'meow_wave'
   | 'mate_shot'
   | 'palito_heart'
+  | 'tucan_feather'
   | 'apex_fusion_auto'
   | 'apex_fusion_manual';
 
@@ -265,7 +266,19 @@ export interface ProjectileDescriptor {
   sinWaveFreq?: number;
 }
 
-export type ComboRank = 'C' | 'B' | 'A' | 'S' | 'SS' | 'SSS' | 'APEX';
+export type ComboRank =
+  | 'C'
+  | 'B'
+  | 'A'
+  | 'S'
+  | 'S+'
+  | 'SS'
+  | 'SS+'
+  | 'SSS'
+  | 'CRACK'
+  | 'CINE'
+  | 'D10S'
+  | 'GOAT';
 
 export interface ComboMilestoneAnnouncement {
   threshold: number;
@@ -297,9 +310,26 @@ export interface HighScoreRunEntry {
   levelReached: LevelNumber;
   victory: boolean;
   petId: PetId;
+  difficulty?: DifficultyId;
   enemiesDefeated: number;
   elapsedSec: number;
   achievedAt: string;
+}
+
+export interface GlobalScoreEntry {
+  scoreId: string;
+  playerName: string;
+  score: number;
+  highScore: number;
+  maxCombo: number;
+  levelReached: number;
+  victory: boolean;
+  elapsedSec: number;
+  enemiesDefeated: number;
+  damageTaken: number;
+  petId: PetId | string;
+  difficulty: DifficultyId;
+  createdAt: string;
 }
 
 export interface GlobalHighScoreState {
@@ -363,11 +393,15 @@ export interface HudSnapshot {
   frogActive: boolean;
   bossActive: boolean;
   isMiniBoss: boolean;
+  queenArenaActive: boolean;
+  isQueenBoss: boolean;
   bossName: string;
   bossSubtitle: string;
   bossHp: number;
   bossMaxHp: number;
   bossPhase: 1 | 2;
+  victoryUnlockedPetId?: PetId;
+  victoryUnlockedPetName?: string;
   banner: { title: string; detail: string; accentColor: string; ttl: number } | null;
   enemiesDefeated: number;
   damageTaken: number;

@@ -77,6 +77,7 @@ export interface FrogCompanionState {
   faconSlashTimer?: number;
   ponchoBlockTimer?: number;
   singingTimer?: number;
+  beakSnapTimer?: number;
 }
 
 import { ALL_SPECIES_IDS } from './gameConfig';
@@ -1202,47 +1203,89 @@ export const COMBO_MILESTONES: readonly ComboMilestoneSpec[] = [
   {
     threshold: 5,
     rank: 'A',
-    title: '¡RACHA BOTÁNICA!',
-    subtitle: '5 bajas seguidas',
+    title: '¡ARRANCÓ LA SCALONETA!',
+    subtitle: '5 al hilo · Ni el VAR te frena',
     accentColor: '#4ADE80',
     secondaryColor: '#14532D',
   },
   {
     threshold: 10,
     rank: 'S',
-    title: '¡FURIA CARNÍVORA!',
-    subtitle: '10 bajas seguidas',
+    title: '¡ESTÁS RE MANIJA, PA!',
+    subtitle: '10 al hilo · Modo turbo prendido',
     accentColor: '#38BDF8',
     secondaryColor: '#0C4A6E',
   },
   {
-    threshold: 20,
+    threshold: 16,
+    rank: 'S+',
+    title: '¡FACHERÍSIMO MAL!',
+    subtitle: '16 al hilo · Puro lujo y facha',
+    accentColor: '#2DD4BF',
+    secondaryColor: '#134E4A',
+  },
+  {
+    threshold: 22,
     rank: 'SS',
-    title: '¡TORMENTA CLOROFILA!',
-    subtitle: '20 bajas seguidas',
+    title: '¡CHAMUYANDO BALAS!',
+    subtitle: '22 al hilo · Esquivás todo, rey',
     accentColor: '#FACC15',
     secondaryColor: '#713F12',
   },
   {
-    threshold: 35,
+    threshold: 30,
+    rank: 'SS+',
+    title: '¡NO SE INUNDA MÁAAAAS!',
+    subtitle: '30 al hilo · Lluvia de bichos al piso',
+    accentColor: '#FB923C',
+    secondaryColor: '#7C2D12',
+  },
+  {
+    threshold: 38,
     rank: 'SSS',
-    title: '¡DEPREDADOR SUPREMO!',
-    subtitle: '35 bajas seguidas',
+    title: '¡MUCHAAAACHOS!',
+    subtitle: '38 al hilo · Ahora nos volvimos a ilusionar',
+    accentColor: '#60A5FA',
+    secondaryColor: '#1E3A8A',
+  },
+  {
+    threshold: 48,
+    rank: 'CRACK',
+    title: '¡NI MESSI EN QATAR!',
+    subtitle: '48 al hilo · Gambeteando láseres',
     accentColor: '#FB7185',
     secondaryColor: '#881337',
   },
   {
-    threshold: 50,
-    rank: 'APEX',
-    title: '¡SOBRECARGA APEX!',
-    subtitle: '50 bajas seguidas',
-    accentColor: '#E879F9',
+    threshold: 60,
+    rank: 'CINE',
+    title: '¡CINE ABSOLUTO, CHE!',
+    subtitle: '60 al hilo · Totalmente desquiciado',
+    accentColor: '#C084FC',
     secondaryColor: '#581C87',
+  },
+  {
+    threshold: 75,
+    rank: 'D10S',
+    title: '¡MODO DIOS CON FERNET!',
+    subtitle: '75 al hilo · 70/30 pura mística',
+    accentColor: '#F43F5E',
+    secondaryColor: '#4C0519',
+  },
+  {
+    threshold: 95,
+    rank: 'GOAT',
+    title: '¡LA CABRA DEFINITIVA!',
+    subtitle: '95 al hilo · Leyenda del conurbano cósmico',
+    accentColor: '#FDE047',
+    secondaryColor: '#451A03',
   },
 ];
 
 export function getComboMultiplier(combo: number): number {
   const safe = Math.max(0, combo);
+  if (safe >= 95) return 6;
+  if (safe >= 60) return 5.5;
   return Math.min(5, 1 + Math.floor(safe / 4) * 0.5);
 }
 
@@ -1251,11 +1294,12 @@ export function getComboRank(combo: number): {
   accentColor: string;
   secondaryColor: string;
 } {
-  if (combo >= 50) return { rank: 'APEX', accentColor: '#E879F9', secondaryColor: '#581C87' };
-  if (combo >= 35) return { rank: 'SSS', accentColor: '#FB7185', secondaryColor: '#881337' };
-  if (combo >= 20) return { rank: 'SS', accentColor: '#FACC15', secondaryColor: '#713F12' };
-  if (combo >= 10) return { rank: 'S', accentColor: '#38BDF8', secondaryColor: '#0C4A6E' };
-  if (combo >= 5) return { rank: 'A', accentColor: '#4ADE80', secondaryColor: '#14532D' };
+  for (let i = COMBO_MILESTONES.length - 1; i >= 0; i--) {
+    const m = COMBO_MILESTONES[i];
+    if (combo >= m.threshold) {
+      return { rank: m.rank, accentColor: m.accentColor, secondaryColor: m.secondaryColor };
+    }
+  }
   if (combo >= 2) return { rank: 'B', accentColor: '#94A3B8', secondaryColor: '#1E293B' };
   return { rank: 'C', accentColor: '#64748B', secondaryColor: '#0F172A' };
 }
@@ -1283,7 +1327,13 @@ export function calculateKillScore(baseScore: number, combo: number): number {
 }
 
 export interface PetSpecialProfile {
-  kind: 'mating_call' | 'roy_scream' | 'sicario_mafia' | 'palito_charm' | 'carpincho_infernales';
+  kind:
+    | 'mating_call'
+    | 'roy_scream'
+    | 'sicario_mafia'
+    | 'palito_charm'
+    | 'carpincho_infernales'
+    | 'tucan_yungas';
   bulletClearRadius: number;
   damageRadius: number;
   enemyDamage: number;
@@ -1364,6 +1414,22 @@ export function getPetSpecialProfile(
       cooldownFactor: utriculariaLevel > 0 ? 1 - utriculariaLevel * 0.08 : 1,
       calloutText: '¡SAPUCAAAAAAIIII!!',
       calloutColor: '#FACC15',
+    };
+  }
+  if (petId === 'tucan') {
+    return {
+      kind: 'tucan_yungas',
+      bulletClearRadius: 420 * specialPower,
+      damageRadius: 1600,
+      enemyDamage: Math.round(74 * specialPower),
+      bossDamage: Math.round(70 * specialPower),
+      stunSec: 1.6,
+      knockbackX: 48,
+      durationSec: 3.4,
+      squadSize: 8,
+      cooldownFactor: utriculariaLevel > 0 ? 1 - utriculariaLevel * 0.08 : 1,
+      calloutText: '¡TORMENTA DE LAS YUNGAS!!',
+      calloutColor: '#F59E0B',
     };
   }
   // Sapo Batricio: Llamado de Apareamiento — sings croaks summoning raining poisonous female frogs!
@@ -2572,6 +2638,7 @@ export function computeRelativeTouchTarget(
 // ============================================================================
 
 export const CARPINCHO_FACON_RANGE = 250;
+export const TUCAN_PECK_RANGE = 195;
 export const PALITO_CHARM_HITS_REQUIRED = 3;
 
 /**

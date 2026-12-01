@@ -1,10 +1,11 @@
-import type { GlobalHighScoreState, HighScoreRunEntry, LevelNumber, PetId } from './types';
+import { sanitizeDifficulty } from './difficulty';
+import type { DifficultyId, GlobalHighScoreState, HighScoreRunEntry, LevelNumber, PetId } from './types';
 
 export const GLOBAL_HIGHSCORE_STORAGE_KEY = 'dionaea_strike_global_records_v1';
 export const LEGACY_HIGHSCORE_STORAGE_KEY = 'dionaea_strike_highscore_v2';
 export const MAX_TOP_RUNS = 5;
 
-const VALID_PET_IDS: readonly PetId[] = ['batricio', 'roy', 'sicario', 'palito', 'carpincho'];
+const VALID_PET_IDS: readonly PetId[] = ['batricio', 'roy', 'sicario', 'palito', 'carpincho', 'tucan'];
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -18,6 +19,7 @@ export interface RecordRunInput {
   levelReached: LevelNumber;
   victory: boolean;
   petId: PetId;
+  difficulty?: DifficultyId;
   enemiesDefeated: number;
   elapsedSec: number;
   achievedAt?: string;
@@ -94,6 +96,7 @@ function sanitizeRunEntry(raw: unknown, fallbackIdx = 0): HighScoreRunEntry | nu
     levelReached: normalizeLevel(r.levelReached),
     victory: Boolean(r.victory),
     petId: normalizePetId(r.petId),
+    difficulty: sanitizeDifficulty(r.difficulty),
     enemiesDefeated: clampNonNegInt(r.enemiesDefeated, 0),
     elapsedSec: clampNonNegInt(r.elapsedSec, 0),
     achievedAt,
@@ -285,6 +288,7 @@ export function recordRunPerformance(
     levelReached: cleanLevel,
     victory: Boolean(run.victory),
     petId: normalizePetId(run.petId),
+    difficulty: sanitizeDifficulty(run.difficulty),
     enemiesDefeated: clampNonNegInt(run.enemiesDefeated, 0),
     elapsedSec: clampNonNegInt(run.elapsedSec, 0),
     achievedAt: nowIso,

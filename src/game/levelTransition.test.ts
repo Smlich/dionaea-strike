@@ -159,7 +159,7 @@ test('full 5-level campaign transition loop completes cleanly with zero Canvas2D
 
   const { ctx, stats } = createStrictCanvasContext();
   const simAny = sim as unknown as {
-    boss: { active: boolean; hp: number; dyingTimer: number; level: LevelNumber; isMiniBoss: boolean };
+    boss: { active: boolean; hp: number; maxHp: number; phase: 1 | 2; dyingTimer: number; level: LevelNumber; isMiniBoss: boolean; isQueenBoss?: boolean };
     waveIndex: number;
     levelIndex: LevelNumber;
     particlePool: Parameters<typeof countActiveParticles>[0];
@@ -169,6 +169,10 @@ test('full 5-level campaign transition loop completes cleanly with zero Canvas2D
     hp: number;
     shakeState: { trauma: number };
     hitstopTimer: number;
+    playerInsidePortal: boolean;
+    queenArenaActive: boolean;
+    queenDefeated: boolean;
+    portal: { phase: string; textureTarget: string } | null;
   };
 
   for (const expectedLevel of [1, 2, 3, 4, 5] as LevelNumber[]) {
@@ -186,13 +190,19 @@ test('full 5-level campaign transition loop completes cleanly with zero Canvas2D
     assert.equal(simAny.boss.active, true);
     assert.equal(simAny.boss.level, expectedLevel);
 
-    // Trigger lethal boss hit and step through dyingTimer + dimensional portal forming & entering
+    // Trigger lethal boss hit and step through dyingTimer + dimensional portal forming, entering & closing
     simAny.boss.hp = 0;
+    let sawPortalClosing = false;
     for (let i = 0; i < 320; i += 1) {
       sim.step(1 / 60);
+      if (simAny.portal?.phase === 'closing') {
+        sawPortalClosing = true;
+        assert.equal(simAny.playerInsidePortal, true, 'Player should vanish inside portal during closing phase');
+      }
       sim.render(ctx);
-      if (state.status !== 'playing') break;
+      if (state.status !== 'playing' || (expectedLevel === 5 && simAny.queenArenaActive)) break;
     }
+    assert.equal(sawPortalClosing, true, `Expected portal closing phase after Level ${expectedLevel} boss`);
 
     if (expectedLevel < 5) {
       assert.equal(state.status, 'level_clear', `Expected level_clear after defeating Level ${expectedLevel} boss`);
@@ -211,6 +221,7 @@ test('full 5-level campaign transition loop completes cleanly with zero Canvas2D
       // First transition succeeds, duplicate call returns false
       assert.equal(sim.continueToNextLevel(), true);
       assert.equal(sim.continueToNextLevel(), false);
+      assert.equal(simAny.playerInsidePortal, false, 'Player visibility must restore upon entering next level');
 
       assert.equal(state.status, 'playing');
       assert.equal(sim.getLevelIndex(), expectedLevel + 1);
@@ -235,12 +246,177 @@ test('full 5-level campaign transition loop completes cleanly with zero Canvas2D
       }
       assert.equal(state.status, 'playing', `Expected active gameplay after exiting portal into Level ${expectedLevel + 1}`);
     } else {
-      assert.equal(state.status, 'victory', 'Expected victory after defeating Level 5 boss');
+      assert.equal(state.status, 'playing', 'Expected Queen Mothership arena to start after Level 5 portal closes');
+      assert.equal(simAny.queenArenaActive, true, 'Expected queenArenaActive after Level 5 portal closes');
+      assert.equal(simAny.portal?.phase, 'exiting', 'Expected exiting queen_mothership portal into Hive Arena');
+
+      // Step through Queen Mothership portal exit and boss spawn
+      for (let i = 0; i < 120; i += 1) {
+        sim.step(1 / 60);
+        sim.render(ctx);
+        if (simAny.boss.active && simAny.boss.isQueenBoss) break;
+      }
+      assert.equal(simAny.boss.active, true, 'Expected La Reina Nodriza to spawn in Hive Arena');
+      assert.equal(simAny.boss.isQueenBoss, true, 'Expected isQueenBoss flag on final encounter');
+      assert.equal(state.hud?.queenArenaActive, true);
+      assert.equal(state.hud?.isQueenBoss, true);
+      assert.equal(state.hud?.bossName, 'LA REINA NODRIZA');
+
+      // Defeat La Reina Nodriza and confirm campaign victory + Tucán unlock
+      simAny.boss.hp = 0;
+      for (let i = 0; i < 120; i += 1) {
+        sim.step(1 / 60);
+        sim.render(ctx);
+        if (state.status !== 'playing') break;
+      }
+      assert.equal(state.status, 'victory', 'Expected victory after defeating La Reina Nodriza');
+      assert.equal(simAny.queenDefeated, true);
+      assert.equal(state.hud?.victoryUnlockedPetId, 'tucan');
+      assert.equal(state.hud?.unlockedPets.includes('tucan'), true);
     }
   }
 
-  assert.ok(stats.drawCalls > 100, 'Expected substantial Canvas2D rendering calls across all 5 levels');
+  // Verify newly unlocked Tucán Tucumano renders and executes Tormenta de las Yungas cleanly
+  sim.setSelectedPet('tucan');
+  sim.startNewGame();
+  assert.equal(state.hud?.petId, 'tucan');
+  assert.equal(simAny.queenArenaActive, false, 'New run must reset queenArenaActive');
+  sim.triggerSpecialPulse();
+  for (let i = 0; i < 45; i += 1) {
+    sim.step(1 / 60);
+    sim.render(ctx);
+  }
+
+  assert.ok(stats.drawCalls > 100, 'Expected substantial Canvas2D rendering calls across all 5 levels + Queen finale');
   assert.equal(stats.finalSaveDepth, 0, 'Canvas2D save()/restore() stack must remain balanced at 0');
+});
+
+test('Queen Mothership encounter enters Phase 2 at 50% HP, summons escorts, and unlocks tucan on victory', async () => {
+  const { GameSimulation } = await import('./simulation');
+
+  const state: { hud: HudSnapshot | null; status: GameStatus } = {
+    hud: null,
+    status: 'title',
+  };
+  const sim = new GameSimulation(
+    DEFAULT_GAME_CONFIG,
+    (snap) => {
+      state.hud = snap;
+    },
+    (status) => {
+      state.status = status;
+    }
+  );
+  sim.resize(1280, 720);
+  sim.startNewGame();
+
+  const { ctx, stats } = createStrictCanvasContext();
+  const simAny = sim as unknown as {
+    levelIndex: LevelNumber;
+    boss: { active: boolean; hp: number; maxHp: number; phase: 1 | 2; isQueenBoss?: boolean };
+    enemies: unknown[];
+    spawnBossEncounter: (level: LevelNumber, isMiniBoss: boolean) => void;
+    queenArenaActive: boolean;
+  };
+
+  simAny.levelIndex = 5;
+  simAny.spawnBossEncounter(5, false);
+  simAny.boss.hp = 0;
+
+  for (let i = 0; i < 450; i += 1) {
+    sim.step(1 / 60);
+    sim.render(ctx);
+    if (simAny.queenArenaActive && simAny.boss.active && simAny.boss.isQueenBoss) break;
+  }
+
+  assert.equal(simAny.queenArenaActive, true);
+  assert.equal(simAny.boss.isQueenBoss, true);
+  assert.equal(simAny.boss.phase, 1);
+
+  // Drop Queen HP below 50% to verify Phase 2 transition + active combat cycles
+  simAny.boss.hp = Math.floor(simAny.boss.maxHp * 0.4);
+  for (let i = 0; i < 240; i += 1) {
+    sim.step(1 / 60);
+    sim.render(ctx);
+  }
+  assert.equal(simAny.boss.phase, 2, 'Queen must transition to Phase 2 below 50% HP');
+  assert.equal(state.hud?.bossPhase, 2);
+
+  // Defeat Queen
+  simAny.boss.hp = 0;
+  for (let i = 0; i < 120; i += 1) {
+    sim.step(1 / 60);
+    sim.render(ctx);
+    if (state.status === 'victory') break;
+  }
+  assert.equal(state.status, 'victory');
+  assert.equal(state.hud?.victoryUnlockedPetId, 'tucan');
+  assert.equal(stats.finalSaveDepth, 0);
+});
+
+test('Tucán Tucumano fires piercing feathers, clears bullets via Picotazo Sónico, and unleashes Yungas storm', async () => {
+  const { GameSimulation } = await import('./simulation');
+
+  const state: { hud: HudSnapshot | null } = { hud: null };
+  const sim = new GameSimulation(
+    DEFAULT_GAME_CONFIG,
+    (snap) => {
+      state.hud = snap;
+    },
+    () => {}
+  );
+  sim.resize(1280, 720);
+  sim.startNewGame();
+
+  const simAny = sim as unknown as {
+    unlockedPets: string[];
+    frog: { x: number; y: number; tongueCooldown: number; beakSnapTimer?: number };
+    playerBullets: Array<{ active: boolean; kind: string }>;
+    enemyBullets: Array<{ active: boolean; x: number; y: number; radius: number }>;
+    enemies: unknown[];
+  };
+  simAny.unlockedPets = ['batricio', 'tucan'];
+  sim.setSelectedPet('tucan');
+  assert.equal(state.hud?.petId, 'tucan');
+
+  // Step 0.6s so periodic tucan_feather fires
+  for (let i = 0; i < 36; i += 1) {
+    sim.step(1 / 60);
+  }
+  assert.equal(
+    simAny.playerBullets.some((b) => b.active && b.kind === 'tucan_feather'),
+    true,
+    'Tucán must fire piercing tucan_feather projectiles'
+  );
+
+  // Isolate Picotazo Sónico from concurrent wave enemies/bullets so slot 0 isn't reused later in the same tick
+  simAny.enemies = [];
+  for (const b of simAny.enemyBullets) {
+    b.active = false;
+  }
+
+  // Place an enemy bullet right next to Tucán and verify Picotazo Sónico clears it
+  const eb = simAny.enemyBullets[0];
+  eb.active = true;
+  eb.x = simAny.frog.x + 28;
+  eb.y = simAny.frog.y;
+  eb.radius = 6;
+  simAny.frog.tongueCooldown = 0;
+  sim.step(1 / 60);
+  assert.equal(eb.active, false, 'Picotazo Sónico must clear nearby enemy bullet');
+  assert.ok((simAny.frog.beakSnapTimer ?? 0) > 0, 'Picotazo Sónico sets beakSnapTimer');
+  assert.equal(
+    simAny.enemyBullets.some(
+      (b) => b.active && Math.hypot(b.x - simAny.frog.x, b.y - simAny.frog.y) <= 145 + b.radius
+    ),
+    false,
+    'No active enemy bullets should remain within Picotazo Sónico radius'
+  );
+
+  // Trigger Yungas special and verify activeSpecialLabel
+  sim.triggerSpecialPulse();
+  sim.step(1 / 60);
+  assert.equal(state.hud?.activeSpecialLabel, 'Yungas');
 });
 
 test('fatal player damage right before boss defeat finishes does not cause gameover in next level', async () => {

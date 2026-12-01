@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import mainLogoImg from '../assets/images/dionaea_strike_crest_logo_1795699672014.jpg';
+import mainLogoImg from '../assets/images/dionaea_strike_crest_logo_1795699672014.webp';
 import type { PetId, SpeciesId } from '../game/types';
 
 export function VitalityLeafSocket({ state }: { state: 'full' | 'damaged' | 'empty' }) {
@@ -299,6 +299,33 @@ export function PetEmblem({ petId, size = 18 }: { petId: PetId; size?: number })
         <path d="M10.8 18.2c.7.6 1.7.6 2.4 0" fill="none" stroke="#1C1917" strokeWidth="1.2" strokeLinecap="round" />
         <circle cx="19.6" cy="19.2" r="2.7" fill="#15803D" stroke="#0E1722" strokeWidth="1.2" />
         <line x1="20.4" y1="17.2" x2="22.4" y2="14.4" stroke="#E2E8F0" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (petId === 'tucan') {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+        <path
+          d="M3 16 L6.5 8.5 Q10.5 4.2 14.5 6.8 L14 17.5 Q8.5 20.5 3 16 Z"
+          fill="#0F172A"
+          stroke="#0E1722"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+        <ellipse cx="11.2" cy="13.8" rx="3.4" ry="4.1" fill="#FDE047" stroke="#0E1722" strokeWidth="1.2" />
+        <path
+          d="M12.5 7.4 Q19.5 6.2 22.6 11.2 L12.8 12.6 Z"
+          fill="#F97316"
+          stroke="#0E1722"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <path d="M13 8.1 Q18.5 7.4 20.8 10.2 L13 10.4 Z" fill="#FACC15" />
+        <circle cx="21.2" cy="10.9" r="1.4" fill="#DC2626" />
+        <circle cx="10.5" cy="9.6" r="2.2" fill="#10B981" stroke="#0E1722" strokeWidth="1" />
+        <circle cx="10.8" cy="9.6" r="1.05" fill="#0E1722" />
+        <circle cx="10.3" cy="9.1" r="0.45" fill="#FFFFFF" />
       </svg>
     );
   }

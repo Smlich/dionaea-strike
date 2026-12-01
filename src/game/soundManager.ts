@@ -37,6 +37,7 @@ export interface MusicLoopOptions {
   playbackRate?: number;
   restart?: boolean;
   startOffsetSec?: number;
+  fadeInSec?: number;
 }
 
 export interface FireSfxOptions {
@@ -121,6 +122,7 @@ export class WebAudioSoundManager {
   private musicStartCtxTime = 0;
   private musicOffsetSec = 0;
   private musicRequestToken = 0;
+  private musicFadeInSec = 0;
 
   // Lightweight SFX voice rate-limiter to avoid harsh stacking on same-frame bursts
   private readonly lastTriggerMs = new Map<string, number>();
@@ -254,6 +256,9 @@ export class WebAudioSoundManager {
     const safe = Number.isFinite(value) ? Math.max(0, Math.min(1.5, value)) : 0;
     const now = this.ctx.currentTime;
     try {
+      if (typeof node.gain.cancelScheduledValues === 'function') {
+        node.gain.cancelScheduledValues(now);
+      }
       if (immediate || typeof node.gain.setTargetAtTime !== 'function') {
         if (typeof node.gain.setValueAtTime === 'function') {
           node.gain.setValueAtTime(safe, now);
@@ -303,6 +308,7 @@ export class WebAudioSoundManager {
   }
 
   public setMusicVolume(volume: number) {
+    this.musicFadeInSec = 0;
     this.musicVolume = clampUnit(volume, 0.65);
     this.applyBusGains(false);
     if (this.musicVolume <= 0.001) {
@@ -421,6 +427,31 @@ export class WebAudioSoundManager {
       source.playbackRate.value = this.musicPlaybackRate;
     }
 
+    if (this.musicFadeInSec > 0 && this.musicGain.gain) {
+      const now = ctx.currentTime;
+      const target = clampUnit(this.musicVolume * this.musicGainScale, 0);
+      try {
+        if (typeof this.musicGain.gain.cancelScheduledValues === 'function') {
+          this.musicGain.gain.cancelScheduledValues(now);
+        }
+        if (typeof this.musicGain.gain.setValueAtTime === 'function') {
+          this.musicGain.gain.setValueAtTime(0, now);
+        } else {
+          this.musicGain.gain.value = 0;
+        }
+        if (typeof this.musicGain.gain.linearRampToValueAtTime === 'function') {
+          this.musicGain.gain.linearRampToValueAtTime(target, now + this.musicFadeInSec);
+        } else if (typeof this.musicGain.gain.setValueAtTime === 'function') {
+          this.musicGain.gain.setValueAtTime(target, now);
+        } else {
+          this.musicGain.gain.value = target;
+        }
+      } catch {
+        this.musicGain.gain.value = target;
+      }
+      this.musicFadeInSec = 0;
+    }
+
     source.connect(this.musicGain);
     source.start(0, safeOffset);
 
@@ -478,9 +509,9 @@ export class WebAudioSoundManager {
     this.desiredTrackId = trackId;
     this.desiredTrackUrl = url;
     this.musicShouldPlay = true;
-    this.applyBusGains(false);
 
     if (isSameTrack && !options.restart) {
+      this.applyBusGains(false);
       if (this.musicPaused) {
         this.resumeMusic();
         return;
@@ -489,6 +520,18 @@ export class WebAudioSoundManager {
         this.startDesiredTrackIfPossible();
       }
       return;
+    }
+
+    const fadeSec =
+      options.fadeInSec !== undefined && Number.isFinite(options.fadeInSec) && options.fadeInSec > 0
+        ? options.fadeInSec
+        : 0;
+    this.musicFadeInSec = fadeSec;
+    if (fadeSec > 0) {
+      this.setGainSmooth(this.masterGain, this.isEffectivelyMuted() ? 0 : 1, false);
+      this.setGainSmooth(this.sfxGain, clampUnit(this.sfxVolume, 0), false);
+    } else {
+      this.applyBusGains(false);
     }
 
     // Track change or explicit restart: reset playback offset cleanly (respecting optional startOffsetSec)
@@ -522,6 +565,7 @@ export class WebAudioSoundManager {
   }
 
   public stopMusic() {
+    this.musicFadeInSec = 0;
     this.musicRequestToken += 1;
     this.stopActiveSourceOnly();
     this.activeMusicBuffer = null;

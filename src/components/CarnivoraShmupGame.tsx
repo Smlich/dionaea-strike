@@ -53,8 +53,13 @@ import type {
   GameConfig,
   GameStatus,
   GlobalHighScoreState,
+  GlobalScoreEntry,
   HudSnapshot,
+  LevelNumber,
   PetId,
+  PortalSequenceState,
+  SpeciesId,
+  SpeciesLevels,
 } from '../game/types';
 import { AdminConfigModal } from './AdminConfigModal';
 import { CreatorIntroOverlay } from './CreatorIntroOverlay';
@@ -62,7 +67,7 @@ import { DifficultySelector } from './DifficultySelector';
 import { GameHud } from './GameHud';
 import { HighScoreModal } from './HighScoreModal';
 import { PetEmblem, SpeciesEmblem, TitleLogoLockup } from './SpeciesIcons';
-import titleHeroBg from '../assets/images/hero_title_dionaea_biplane_1795699672875.jpg';
+import titleHeroBg from '../assets/images/hero_title_dionaea_biplane_1795699672875.webp';
 
 export interface GameSessionResult {
   score: number;
@@ -74,6 +79,7 @@ export interface GameSessionResult {
   enemiesDefeated: number;
   damageTaken: number;
   petId: PetId;
+  difficulty: DifficultyId;
 }
 
 export interface CarnivoraShmupGameProps {
@@ -85,6 +91,14 @@ export interface CarnivoraShmupGameProps {
   onConfigChange?: (config: GameConfig) => void;
   /** Callback opcional que se dispara al finalizar una partida (ideal para POST /api/game/scores en MongoDB). */
   onScoreSubmit?: (result: GameSessionResult) => void;
+  /** Lista opcional de puntajes globales del servidor para mostrar el Top Global junto al récord local. */
+  globalScores?: GlobalScoreEntry[];
+  /** Indica si se están cargando los puntajes globales del servidor. */
+  globalScoresLoading?: boolean;
+  /** Mensaje de error opcional al cargar puntajes globales. */
+  globalScoresError?: string | null;
+  /** Callback opcional para refrescar el ranking global al abrir o actualizar el modal. */
+  onRefreshGlobalScores?: () => void;
   /** Ruta base opcional si montás el juego bajo un subpath en tu web MERN (ej: '/juego/'). Por defecto '.'. */
   assetBasePath?: string;
   /** Omite el video de introducción y abre directamente en la pantalla de título. Por defecto false. */
@@ -153,6 +167,8 @@ function createInitialHud(cfg: GameConfig): HudSnapshot {
     activeSpecialRemainingSec: 0,
     bossActive: false,
     isMiniBoss: false,
+    queenArenaActive: false,
+    isQueenBoss: false,
     bossName: firstBoss.name,
     bossSubtitle: firstBoss.subtitle,
     bossHp: firstBoss.maxHp,
@@ -185,6 +201,10 @@ export function CarnivoraShmupGame({
   initialConfig,
   onConfigChange,
   onScoreSubmit,
+  globalScores,
+  globalScoresLoading,
+  globalScoresError,
+  onRefreshGlobalScores,
   assetBasePath = '.',
   skipIntro = false,
   className = 'w-full h-dvh',
@@ -289,6 +309,7 @@ export function CarnivoraShmupGame({
         enemiesDefeated: latestHud.enemiesDefeated,
         damageTaken: latestHud.damageTaken,
         petId: latestHud.petId,
+        difficulty: latestHud.difficulty,
       });
     }
   }, [status]);
@@ -328,6 +349,9 @@ export function CarnivoraShmupGame({
 
   useEffect(() => {
     soundEngine.syncMusic(status, hud.levelIndex);
+  }, [status, hud.levelIndex]);
+
+  useEffect(() => {
     if (status === 'level_clear') {
       const nextLv = hud.clearedLevelSummary?.nextLevel ?? hud.levelIndex;
       soundEngine.preloadGameAudio(nextLv);
@@ -615,6 +639,7 @@ export function CarnivoraShmupGame({
       document.activeElement.blur();
     }
     if (sim.continueToNextLevel()) {
+      statusRef.current = 'playing';
       soundEngine.playUiConfirm();
       soundEngine.restartLevelMusic(sim.getLevelIndex());
       canvasRef.current?.focus();
@@ -809,38 +834,42 @@ export function CarnivoraShmupGame({
 
     const frame = (now: number) => {
       const frameMs = now - lastTime;
-      const dt = frameMs / 1000;
+      const dt = Math.max(0, Math.min(0.05, frameMs / 1000));
       lastTime = now;
 
-      pollGamepad();
+      try {
+        pollGamepad();
 
-      const curStatus = statusRef.current;
-      if (curStatus === 'playing') {
-        sim.step(dt);
-        sim.render(ctx);
-        lastDrawnStatus = curStatus;
+        const curStatus = statusRef.current;
+        if (curStatus === 'playing') {
+          sim.step(dt);
+          sim.render(ctx);
+          lastDrawnStatus = curStatus;
 
-        // Adaptive DPR governor: if sustained gameplay frames exceed 23ms while DPR > 1,
-        // step down DPR smoothly to keep gameplay locked at 60 FPS on integrated/mobile GPUs.
-        if (activeDpr > 1.01 && frameMs < 120) {
-          if (frameMs > 23) {
-            slowFrameStreak++;
-            if (slowFrameStreak >= 45) {
-              slowFrameStreak = 0;
-              adaptiveDprCap = Math.max(1, Number((activeDpr - 0.25).toFixed(2)));
-              updateSize();
+          // Adaptive DPR governor: if sustained gameplay frames exceed 23ms while DPR > 1,
+          // step down DPR smoothly to keep gameplay locked at 60 FPS on integrated/mobile GPUs.
+          if (activeDpr > 1.01 && frameMs < 120) {
+            if (frameMs > 23) {
+              slowFrameStreak++;
+              if (slowFrameStreak >= 45) {
+                slowFrameStreak = 0;
+                adaptiveDprCap = Math.max(1, Number((activeDpr - 0.25).toFixed(2)));
+                updateSize();
+              }
+            } else if (slowFrameStreak > 0) {
+              slowFrameStreak = Math.max(0, slowFrameStreak - 2);
             }
-          } else if (slowFrameStreak > 0) {
-            slowFrameStreak = Math.max(0, slowFrameStreak - 2);
           }
+        } else if (lastDrawnStatus !== curStatus) {
+          sim.render(ctx);
+          lastDrawnStatus = curStatus;
         }
-      } else if (lastDrawnStatus !== curStatus) {
-        sim.render(ctx);
-        lastDrawnStatus = curStatus;
+      } catch (err) {
+        console.error('[Dionaea Strike frame error]', err);
       }
 
       if (!disposed) {
-        if (curStatus === 'playing') {
+        if (statusRef.current === 'playing') {
           scheduleNext();
         } else {
           yieldTimer = window.setTimeout(() => {
@@ -996,8 +1025,254 @@ export function CarnivoraShmupGame({
     window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      const e2eParams = new URLSearchParams(window.location.search);
+      if (e2eParams.get('e2e') === '1') {
+        type SimE2EView = {
+          width: number;
+          height: number;
+          hp: number;
+          maxHp: number;
+          playerX: number;
+          playerY: number;
+          playerInvulnTimer: number;
+          primarySpecies: SpeciesId;
+          secondarySpecies: SpeciesId;
+          speciesLevels: SpeciesLevels;
+          selectedPet: PetId;
+          unlockedPets: PetId[];
+          unlockedSpecies: SpeciesId[];
+          score: number;
+          highScore: number;
+          combo: number;
+          maxCombo: number;
+          enemiesDefeated: number;
+          waveIndex: number;
+          waveTimer: number;
+          levelIndex: LevelNumber;
+          miniBossDefeatedForLevel: boolean;
+          config: GameConfig;
+          portal: PortalSequenceState | null;
+          boss: {
+            active: boolean;
+            level: LevelNumber;
+            isMiniBoss: boolean;
+            isQueenBoss?: boolean;
+            x: number;
+            y: number;
+            targetX: number;
+            hp: number;
+            maxHp: number;
+            phase: 1 | 2;
+            dyingTimer: number;
+            shieldActive: boolean;
+          };
+          enemies: Array<{ id: number; archetype: string; x: number; y: number; hp: number; dying: boolean }>;
+          pickups: Array<{
+            x: number;
+            y: number;
+            cycleIndex: number;
+            cycleTimer: number;
+            cycleDuration: number;
+            hitCooldown: number;
+            speciesOrder: SpeciesId[];
+          }>;
+          playerBullets: Array<{ active: boolean; kind: string }>;
+          enemyBullets: Array<{ active: boolean; kind: string }>;
+          queenArenaActive: boolean;
+          queenDefeated: boolean;
+          spawnMutagenPod: (x: number, y: number) => void;
+        };
+        const simView = sim as unknown as SimE2EView;
+        const winE2E = window as unknown as { __dionaeaE2E?: unknown };
+
+        winE2E.__dionaeaE2E = {
+          getState: () => ({
+            status: sim.getStatus(),
+            reactStatus: statusRef.current,
+            levelIndex: sim.getLevelIndex(),
+            difficulty: sim.getDifficulty(),
+            waveIndex: simView.waveIndex,
+            waveTimer: simView.waveTimer,
+            miniBossDefeatedForLevel: simView.miniBossDefeatedForLevel,
+            portalActive: simView.portal !== null,
+            bossActive: simView.boss.active,
+            queenArenaActive: simView.queenArenaActive,
+            queenDefeated: simView.queenDefeated,
+            enemiesCount: simView.enemies.length,
+            pickupsCount: simView.pickups.length,
+            activePlayerBullets: simView.playerBullets.filter((b) => b.active).length,
+            activeEnemyBullets: simView.enemyBullets.filter((b) => b.active).length,
+          }),
+          getHud: () => ({ ...hudRef.current }),
+          getPortal: () => (simView.portal ? { ...simView.portal } : null),
+          getBoss: () => ({
+            active: simView.boss.active,
+            level: simView.boss.level,
+            isMiniBoss: simView.boss.isMiniBoss,
+            isQueenBoss: Boolean(simView.boss.isQueenBoss),
+            hp: simView.boss.hp,
+            maxHp: simView.boss.maxHp,
+            phase: simView.boss.phase,
+            dyingTimer: simView.boss.dyingTimer,
+            x: simView.boss.x,
+            y: simView.boss.y,
+            targetX: simView.boss.targetX,
+          }),
+          getPlayer: () => ({
+            x: simView.playerX,
+            y: simView.playerY,
+            hp: simView.hp,
+            maxHp: simView.maxHp,
+            invulnTimer: simView.playerInvulnTimer,
+            primarySpecies: simView.primarySpecies,
+            secondarySpecies: simView.secondarySpecies,
+            speciesLevels: { ...simView.speciesLevels },
+            petId: simView.selectedPet,
+            unlockedPets: [...simView.unlockedPets],
+            unlockedSpecies: [...simView.unlockedSpecies],
+            score: simView.score,
+            highScore: simView.highScore,
+            combo: simView.combo,
+            maxCombo: simView.maxCombo,
+            enemiesDefeated: simView.enemiesDefeated,
+          }),
+          getEnemies: () =>
+            simView.enemies
+              .filter((e) => !e.dying)
+              .map((e) => ({ id: e.id, archetype: e.archetype, x: e.x, y: e.y, hp: e.hp })),
+          getCanvasMetrics: () => {
+            const sampleSize = 64;
+            const sx = Math.max(0, Math.floor((canvas.width - sampleSize) / 2));
+            const sy = Math.max(0, Math.floor((canvas.height - sampleSize) / 2));
+            const sw = Math.min(sampleSize, Math.max(1, canvas.width));
+            const sh = Math.min(sampleSize, Math.max(1, canvas.height));
+            const img = ctx.getImageData(sx, sy, sw, sh).data;
+            let nonDarkPixels = 0;
+            const seenColors = new Set<number>();
+            for (let idx = 0; idx < img.length; idx += 4) {
+              const r = img[idx];
+              const g = img[idx + 1];
+              const b = img[idx + 2];
+              if (r !== 8 || g !== 16 || b !== 28) {
+                nonDarkPixels++;
+              }
+              seenColors.add((r << 16) | (g << 8) | b);
+            }
+            return {
+              width: canvas.width,
+              height: canvas.height,
+              clientWidth: canvas.clientWidth,
+              clientHeight: canvas.clientHeight,
+              logicalWidth: simView.width,
+              logicalHeight: simView.height,
+              nonDarkPixels,
+              sampledUniqueColors: seenColors.size,
+            };
+          },
+          stepFrames: (
+            count = 1,
+            dt = 1 / 60,
+            options?: { keepAlive?: boolean; alignWithBoss?: boolean }
+          ) => {
+            const safeCount = Math.max(1, Math.min(600, Math.floor(count)));
+            const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.05, dt) : 1 / 60;
+            let stepsExecuted = 0;
+            for (let i = 0; i < safeCount; i++) {
+              if (sim.getStatus() !== 'playing') break;
+              if (options?.keepAlive && simView.hp <= 1) {
+                simView.playerInvulnTimer = Math.max(simView.playerInvulnTimer, 0.5);
+              }
+              if (options?.alignWithBoss && simView.boss.active && simView.boss.dyingTimer <= 0) {
+                const targetY = Math.max(64, Math.min(simView.height - 64, simView.boss.y));
+                simView.playerY += (targetY - simView.playerY) * 0.25;
+                simView.playerX = Math.min(simView.playerX, Math.max(96, simView.width * 0.22));
+              }
+              sim.step(safeDt);
+              stepsExecuted++;
+            }
+            sim.render(ctx);
+            sim.emitHud();
+            return {
+              stepsExecuted,
+              status: sim.getStatus(),
+              levelIndex: sim.getLevelIndex(),
+              portal: simView.portal ? { ...simView.portal } : null,
+              bossActive: simView.boss.active,
+              bossHp: simView.boss.hp,
+              bossDyingTimer: simView.boss.dyingTimer,
+              score: simView.score,
+              combo: simView.combo,
+            };
+          },
+          grantMutagenDrop: (speciesId?: SpeciesId) => {
+            if (sim.getStatus() !== 'playing' || simView.portal) {
+              return { ok: false, pickupsCount: simView.pickups.length };
+            }
+            simView.spawnMutagenPod(Math.min(simView.width - 60, simView.playerX + 44), simView.playerY);
+            const pod = simView.pickups[simView.pickups.length - 1];
+            if (pod && speciesId) {
+              const targetIdx = pod.speciesOrder.indexOf(speciesId);
+              if (targetIdx >= 0) {
+                pod.cycleIndex = targetIdx;
+                pod.cycleTimer = pod.cycleDuration;
+                pod.hitCooldown = 0.6;
+              }
+            }
+            sim.render(ctx);
+            sim.emitHud();
+            return { ok: true, pickupsCount: simView.pickups.length };
+          },
+          advanceCurrentWave: () => {
+            if (
+              sim.getStatus() !== 'playing' ||
+              simView.portal ||
+              simView.boss.active ||
+              simView.queenArenaActive
+            ) {
+              return { advanced: false, bossActive: simView.boss.active };
+            }
+            const curWave = simView.config.waves[simView.waveIndex];
+            if (curWave && curWave.level === simView.levelIndex) {
+              simView.waveTimer = Math.max(simView.waveTimer, Math.max(0, curWave.durationSec - 0.02));
+            }
+            sim.step(1 / 60);
+            sim.step(1 / 60);
+            sim.render(ctx);
+            sim.emitHud();
+            return {
+              advanced: true,
+              waveIndex: simView.waveIndex,
+              bossActive: simView.boss.active,
+              isMiniBoss: simView.boss.isMiniBoss,
+            };
+          },
+          calibrateBossHp: (remainingHp = 15) => {
+            if (sim.getStatus() !== 'playing' || !simView.boss.active || simView.boss.dyingTimer > 0) {
+              return { ok: false, hp: simView.boss.hp };
+            }
+            const clampedRemaining = Math.max(1, Math.min(simView.boss.maxHp, Math.round(remainingHp)));
+            if (simView.boss.hp > clampedRemaining) {
+              simView.boss.hp = clampedRemaining;
+            }
+            if (simView.boss.level === 1 && !simView.boss.isMiniBoss) {
+              simView.boss.shieldActive = false;
+            }
+            simView.playerY = Math.max(64, Math.min(simView.height - 64, simView.boss.y));
+            simView.playerX = Math.min(simView.playerX, Math.max(96, simView.width * 0.22));
+            sim.render(ctx);
+            sim.emitHud();
+            return { ok: true, hp: simView.boss.hp, phase: simView.boss.phase };
+          },
+        };
+      }
+    }
+
     return () => {
       disposed = true;
+      if (import.meta.env.DEV && typeof window !== 'undefined') {
+        delete (window as unknown as { __dionaeaE2E?: unknown }).__dionaeaE2E;
+      }
       delete document.body.dataset.state;
       soundEngine.setSystemMuted(false);
       soundEngine.stopMusic();
@@ -1336,6 +1611,7 @@ export function CarnivoraShmupGame({
                         soundEngine.unlockMusicOnGesture();
                         soundEngine.playUiClick();
                         setGlobalRecords(loadGlobalHighScoreState());
+                        onRefreshGlobalScores?.();
                         setShowRecordsModal(true);
                       }}
                       className="touch-manipulation text-xs [@media(max-height:540px)]:text-[11px] font-semibold text-sky-300 hover:text-sky-200 underline underline-offset-4 decoration-sky-400/60 hover:decoration-sky-300 cursor-pointer whitespace-nowrap"
@@ -1363,7 +1639,7 @@ export function CarnivoraShmupGame({
                           <span>Cambiar Mascota</span>
                         </span>
                       ) : (
-                        <span className="[@media(max-height:540px)]:hidden">5 copilotos desbloqueables por nivel</span>
+                        <span className="[@media(max-height:540px)]:hidden">6 copilotos desbloqueables en campaña</span>
                       )}
                     </div>
                   </div>
@@ -1399,6 +1675,7 @@ export function CarnivoraShmupGame({
                         <button
                           key={pet.id}
                           type="button"
+                          data-testid={`pet-btn-${pet.id}`}
                           disabled={!isPlayable}
                           onClick={() => isPlayable && handleSelectPet(pet.id as PetId)}
                           title={
@@ -1474,7 +1751,7 @@ export function CarnivoraShmupGame({
                           A
                         </span>
                       )}
-                      <span>Start</span>
+                      <span>Iniciar Misión</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
 
@@ -1915,15 +2192,48 @@ export function CarnivoraShmupGame({
               </h2>
               {status === 'victory' && (
                 <div
-                  data-testid="queen-mothership-teaser"
-                  className="mt-2.5 p-2.5 rounded-xl bg-rose-950/70 border border-rose-400/60 text-left space-y-0.5"
+                  data-testid="queen-mothership-victory"
+                  className="mt-2.5 p-3 rounded-xl bg-gradient-to-br from-rose-950/80 to-amber-950/60 border border-amber-400/60 text-left space-y-2.5"
                 >
-                  <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-300">
-                    Portal Dimensional · La Reina Nodriza
+                  <div className="space-y-0.5">
+                    <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                      Epílogo de Campaña · La Reina Nodriza Derrotada
+                    </div>
+                    <p className="text-xs font-semibold text-white leading-snug">
+                      ¡Destruiste a La Reina Nodriza en el corazón de la Colmena Xenomorfa y cerraste la brecha dimensional sobre los cielos argentinos!
+                    </p>
                   </div>
-                  <p className="text-xs font-semibold text-white leading-snug">
-                    ¡Cruzaste el portal hacia la Reina Nodriza! La batalla final estará disponible en la siguiente actualización.
-                  </p>
+                  {(hud.victoryUnlockedPetId || hud.unlockedPets.includes('tucan')) && (() => {
+                    const petId = hud.victoryUnlockedPetId ?? 'tucan';
+                    const petMeta = PET_CATALOG.find((p) => p.id === petId);
+                    const petName = hud.victoryUnlockedPetName ?? petMeta?.name ?? 'Tucán Tucumano';
+                    return (
+                      <div className="flex items-center justify-between gap-2.5 p-2 rounded-lg bg-slate-950/70 border border-amber-400/50">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PetEmblem petId={petId} size={24} />
+                          <div className="text-xs min-w-0">
+                            <div className="font-bold text-amber-300 truncate">
+                              Mascota Final Desbloqueada: {petName}
+                            </div>
+                            <div className="text-slate-300 text-[11px] leading-snug">
+                              {petMeta?.specialDesc ?? 'Soberano de las Yungas disponible en tu Hangar.'}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectPet(petId)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer ${
+                            hud.petId === petId
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          }`}
+                        >
+                          {hud.petId === petId ? 'Equipado' : 'Equipar'}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
               {hud.isNewHighScore && hud.score > 0 && (
@@ -1990,6 +2300,7 @@ export function CarnivoraShmupGame({
                   onClick={() => {
                     soundEngine.playUiClick();
                     setGlobalRecords(loadGlobalHighScoreState());
+                    onRefreshGlobalScores?.();
                     setShowRecordsModal(true);
                   }}
                   className="touch-manipulation flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold text-xs border border-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
@@ -2027,6 +2338,10 @@ export function CarnivoraShmupGame({
         <HighScoreModal
           records={globalRecords}
           onResetRecords={handleResetRecords}
+          globalScores={globalScores}
+          globalScoresLoading={globalScoresLoading}
+          globalScoresError={globalScoresError}
+          onRefreshGlobalScores={onRefreshGlobalScores}
           onClose={() => {
             soundEngine.playUiCancel();
             setShowRecordsModal(false);

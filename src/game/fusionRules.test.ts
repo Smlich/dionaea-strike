@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALL_PET_IDS,
   DEFAULT_GAME_CONFIG,
+  PET_CATALOG,
+  QUEEN_BOSS_CONFIG,
   STARTER_PETS,
   STARTER_SPECIES,
   cloneGameConfig,
+  loadUnlockedPets,
+  loadSelectedPet,
+  resetUnlockedPets,
   sanitizeGameConfig,
+  saveSelectedPet,
+  unlockPetForNextRuns,
 } from './gameConfig';
 import {
   LEVEL_1_MUSIC_SRC,
@@ -35,6 +43,7 @@ import {
   checkCircleCollision,
   checkComboMilestoneCrossed,
   clampAudioVolume,
+  COMBO_MILESTONES,
   computeBeatSnapshot,
   computeBeatSpawnEvents,
   computeBossScaledMaxHp,
@@ -57,6 +66,7 @@ import {
   pickFrogTongueTarget,
   resolveAbilitySlots,
   SECONDARY_ABILITY_META,
+  TUCAN_PECK_RANGE,
   shouldRequireLandscape,
   stepEnemyBehavior,
   stepFrogAllyPosition,
@@ -351,6 +361,8 @@ test('all menu and 5 level music tracks resolve appropriately', () => {
   assert.equal(getMusicTrackForState('victory', 1), null);
   assert.equal(getMusicTrackForState('playing', 1), LEVEL_1_MUSIC_SRC);
   assert.equal(getMusicTrackForState('paused', 1), LEVEL_1_MUSIC_SRC);
+  assert.equal(MENU_MUSIC_SRC, 'assets/audio/menu-theme.m4a');
+  assert.equal(LEVEL_1_MUSIC_SRC, 'assets/audio/level-1-pampa.m4a');
   assert.equal(getMusicTrackForState('playing', 2), LEVEL_2_MUSIC_SRC);
   assert.equal(LEVEL_2_MUSIC_SRC, 'assets/audio/level-2-cumbia.m4a');
   assert.equal(getMusicTrackForState('playing', 3), LEVEL_3_MUSIC_SRC);
@@ -445,50 +457,54 @@ test('Level 1 projectile speeds are calmer, pod shooting cycles evolutions, and 
   assert.equal(bFire.fireKind, 'bomb');
 });
 
-test('combo multiplier scales up to x5.0 and triggers milestone overlays at streak thresholds', () => {
+test('10 Argentine meme combo milestones scale up to x6.0 and trigger cleanly across all thresholds', () => {
+  assert.equal(COMBO_MILESTONES.length, 10, 'Defines 10 distinct Argentine meme combo tiers');
+
   assert.equal(getComboMultiplier(0), 1);
   assert.equal(getComboMultiplier(3), 1);
   assert.equal(getComboMultiplier(4), 1.5);
   assert.equal(getComboMultiplier(8), 2);
   assert.equal(getComboMultiplier(20), 3.5);
   assert.equal(getComboMultiplier(40), 5);
+  assert.equal(getComboMultiplier(60), 5.5);
+  assert.equal(getComboMultiplier(95), 6);
 
   assert.equal(getComboRank(1).rank, 'C');
   assert.equal(getComboRank(2).rank, 'B');
-  assert.equal(getComboRank(5).rank, 'A');
-  assert.equal(getComboRank(10).rank, 'S');
-  assert.equal(getComboRank(20).rank, 'SS');
-  assert.equal(getComboRank(35).rank, 'SSS');
-  assert.equal(getComboRank(50).rank, 'APEX');
+  for (let i = 0; i < COMBO_MILESTONES.length; i++) {
+    const m = COMBO_MILESTONES[i];
+    if (i > 0) {
+      assert.ok(m.threshold > COMBO_MILESTONES[i - 1].threshold, 'Thresholds strictly ascend');
+    }
+    assert.equal(getComboRank(m.threshold).rank, m.rank);
+    const crossed = checkComboMilestoneCrossed(m.threshold - 1, m.threshold);
+    assert.equal(crossed?.rank, m.rank);
+    assert.equal(crossed?.title, m.title);
+  }
 
   assert.equal(checkComboMilestoneCrossed(3, 4), null);
-  const m5 = checkComboMilestoneCrossed(4, 5);
-  assert.equal(m5?.threshold, 5);
-  assert.equal(m5?.rank, 'A');
-  assert.equal(m5?.multiplier, 1.5);
-
-  const m20 = checkComboMilestoneCrossed(19, 20);
-  assert.equal(m20?.threshold, 20);
-  assert.equal(m20?.rank, 'SS');
-  assert.equal(m20?.multiplier, 3.5);
-
-  const m50 = checkComboMilestoneCrossed(49, 50);
-  assert.equal(m50?.rank, 'APEX');
-  assert.equal(m50?.multiplier, 5);
-
   assert.equal(calculateKillScore(100, 32), 500);
 });
 
-test('pet system (Batricio mating call, Roy, Sicario, Palito charm, Carpincho Infernales), Boss 1-4 unlocks, and level_clear track', () => {
+test('pet system (Batricio, Roy, Sicario, Palito, Carpincho, Tucán), Queen unlock, and level_clear track', () => {
   assert.equal(isPetUnlocked('batricio', STARTER_PETS), true);
   assert.equal(isPetUnlocked('roy', STARTER_PETS), false);
   assert.equal(isPetUnlocked('sicario', STARTER_PETS), false);
   assert.equal(isPetUnlocked('palito', STARTER_PETS), false);
   assert.equal(isPetUnlocked('carpincho', STARTER_PETS), false);
+  assert.equal(isPetUnlocked('tucan', STARTER_PETS), false);
   assert.equal(isPetUnlocked('roy', ['batricio', 'roy']), true);
   assert.equal(isPetUnlocked('sicario', ['batricio', 'roy', 'sicario']), true);
   assert.equal(isPetUnlocked('palito', ['batricio', 'palito']), true);
   assert.equal(isPetUnlocked('carpincho', ['batricio', 'carpincho']), true);
+  assert.equal(isPetUnlocked('tucan', ['batricio', 'tucan']), true);
+
+  assert.equal(ALL_PET_IDS.includes('tucan'), true);
+  assert.equal(PET_CATALOG.length, 6);
+  assert.equal(PET_CATALOG.every((p) => p.implemented), true, 'All 6 companion pets must be implemented');
+  assert.equal(PET_CATALOG[5].id, 'tucan');
+  assert.equal(QUEEN_BOSS_CONFIG.unlocksPet, 'tucan');
+  assert.ok(TUCAN_PECK_RANGE > 0 && CARPINCHO_FACON_RANGE > 0);
 
   const batricioSpec = getPetSpecialProfile('batricio', 1.2, 2);
   assert.equal(batricioSpec.kind, 'mating_call');
@@ -520,11 +536,46 @@ test('pet system (Batricio mating call, Roy, Sicario, Palito charm, Carpincho In
   assert.equal(carpinchoSpec.squadSize, 5, 'Carpincho Matero summons 5 horseback Infernales');
   assert.ok(carpinchoSpec.durationSec >= 3.0);
 
+  const tucanSpec = getPetSpecialProfile('tucan', 1.2, 0);
+  assert.equal(tucanSpec.kind, 'tucan_yungas');
+  assert.equal(tucanSpec.calloutText, '¡TORMENTA DE LAS YUNGAS!!');
+  assert.equal(tucanSpec.squadSize, 8);
+  assert.ok(tucanSpec.bossDamage > 0 && tucanSpec.enemyDamage > 0);
+
+  soundEngine.playTucanPeck();
+  soundEngine.playTucanStorm();
+
+  const store = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    },
+  };
+  try {
+    const unlockedRes = unlockPetForNextRuns('tucan');
+    assert.equal(unlockedRes.newlyUnlocked, true);
+    assert.equal(loadUnlockedPets().includes('tucan'), true);
+    assert.equal(saveSelectedPet('tucan'), 'tucan');
+    assert.equal(loadSelectedPet(), 'tucan');
+    resetUnlockedPets();
+    assert.equal(loadSelectedPet(), 'batricio');
+    assert.equal(loadUnlockedPets().includes('tucan'), false);
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
+
   assert.equal(DEFAULT_GAME_CONFIG.bosses[0].unlocksPet, 'roy');
   assert.equal(DEFAULT_GAME_CONFIG.bosses[1].unlocksPet, 'sicario');
   assert.equal(DEFAULT_GAME_CONFIG.bosses[2].unlocksPet, 'palito');
   assert.equal(DEFAULT_GAME_CONFIG.bosses[3].unlocksPet, 'carpincho');
-  assert.equal(getMusicTrackForState('level_clear', 2), null);
+  assert.equal(getMusicTrackForState('level_clear', 2), MENU_MUSIC_SRC);
 
   const enemies = DEFAULT_GAME_CONFIG.enemies;
   assert.ok(enemies.mosquito.radius < enemies.drone.radius);
@@ -852,11 +903,16 @@ test('Palito slow-charming hearts, Carpincho extended facón range, slower base 
     }
   }
 
-  // 6. Headless-safe celebratory anime theme & transform SFX hooks
+  // 6. Headless-safe celebratory anime theme, transform, intro & menu bridge SFX hooks
   soundEngine.playBossClearAnimeTheme();
   soundEngine.playPortalOpen();
   soundEngine.playSuperSaiyanTransform();
+  soundEngine.playIntroTransitionSfx();
+  soundEngine.playMenuTransitionBridge();
+  assert.equal(getMusicTrackForState('level_clear', 1), MENU_MUSIC_SRC);
+  assert.equal(getMusicTrackForState('level_clear', 4), MENU_MUSIC_SRC);
 });
+
 
 
 

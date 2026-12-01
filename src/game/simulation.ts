@@ -35,6 +35,7 @@ import {
   pickFrogTongueTarget,
   resolveAbilitySlots,
   SECONDARY_ABILITY_META,
+  TUCAN_PECK_RANGE,
   stepEnemyBehavior,
   stepFrogAllyPosition,
   swapAbilitySlots,
@@ -43,6 +44,7 @@ import {
 } from './fusionRules';
 import {
   PET_CATALOG,
+  QUEEN_BOSS_CONFIG,
   loadHighScore,
   loadSelectedPet,
   loadUnlockedPets,
@@ -193,7 +195,14 @@ export class GameSimulation {
   private cachedLoadout: FusedLoadout | null = null;
   private superSaiyanAnnounced = false;
   private portal: PortalSequenceState | null = null;
-  private pendingBossClearResult: 'level_clear' | 'victory' | null = null;
+  private playerInsidePortal = false;
+  private pendingNextLevel: LevelNumber | null = null;
+  private pendingClearedSummary: ClearedLevelSummary | null = null;
+  private pendingBossClearResult: 'level_clear' | 'queen_encounter' | 'victory' | null = null;
+  private queenArenaActive = false;
+  private queenDefeated = false;
+  private victoryUnlockedPetId?: PetId;
+  private victoryUnlockedPetName?: string;
   private portalOriginX = 160;
   private portalOriginY = 360;
   private unlockedSpecies: SpeciesId[] = loadUnlockedSpecies();
@@ -205,6 +214,11 @@ export class GameSimulation {
   private palitoLoveRadius = 0;
   private palitoCharmActiveTimer = 0;
   private sapucaiCryTimer = 0;
+  private tucanStormTimer = 0;
+  private tucanStormRadius = 0;
+  private tucanFlockPending = 0;
+  private tucanFlockTimer = 0;
+  private tucanFlockDamage = 74;
   private batricioRainPending = 0;
   private batricioRainTimer = 0;
   private batricioRainDamage = 42;
@@ -367,25 +381,32 @@ export class GameSimulation {
     this.resetRunState();
   }
 
-  private getActiveBossConfig(level: LevelNumber, isMiniBoss: boolean): BossConfig {
+  private getActiveBossConfig(level: LevelNumber, isMiniBoss: boolean, isQueenBoss = false): BossConfig {
+    if (isQueenBoss && !isMiniBoss) {
+      return QUEEN_BOSS_CONFIG;
+    }
     return isMiniBoss
       ? this.config.miniBosses[level - 1] ?? this.config.miniBosses[0]
       : this.config.bosses[level - 1] ?? this.config.bosses[0];
   }
 
-  private createEmptyBoss(level: LevelNumber, isMiniBoss: boolean): BossState {
-    const bossCfg = this.getActiveBossConfig(level, isMiniBoss);
+  private createEmptyBoss(level: LevelNumber, isMiniBoss: boolean, isQueenBoss = false): BossState {
+    const bossCfg = this.getActiveBossConfig(level, isMiniBoss, isQueenBoss);
     return {
       active: false,
       level,
       isMiniBoss,
+      isQueenBoss,
       x: this.width + 110,
       y: this.height * 0.5,
-      targetX: Math.max(this.width * 0.72, this.width - (isMiniBoss ? 185 : 155)),
-      vy: isMiniBoss ? 145 : 120,
+      targetX: Math.max(
+        this.width * (isQueenBoss ? 0.7 : 0.72),
+        this.width - (isQueenBoss ? 170 : isMiniBoss ? 185 : 155)
+      ),
+      vy: isQueenBoss ? 132 : isMiniBoss ? 145 : 120,
       hp: bossCfg.maxHp,
       maxHp: bossCfg.maxHp,
-      radius: isMiniBoss ? 44 : 58,
+      radius: isQueenBoss ? 72 : isMiniBoss ? 44 : 58,
       phase: 1,
       age: 0,
       fireTimer: 1.25,
@@ -550,6 +571,7 @@ export class GameSimulation {
         levelReached: this.levelIndex,
         victory,
         petId: this.selectedPet,
+        difficulty: this.difficulty,
         enemiesDefeated: this.enemiesDefeated,
         elapsedSec: Math.round(this.elapsedSec),
       });
@@ -562,7 +584,9 @@ export class GameSimulation {
   }
 
   public setSelectedPet(petId: PetId) {
-    this.unlockedPets = loadUnlockedPets();
+    if (typeof window !== 'undefined') {
+      this.unlockedPets = loadUnlockedPets();
+    }
     if (!isPetUnlocked(petId, this.unlockedPets)) return;
     this.selectedPet = petId;
     saveSelectedPet(petId);
@@ -609,7 +633,14 @@ export class GameSimulation {
     resetScreenShakeState(this.shakeState);
     this.hitstopTimer = 0;
     this.defeatBeatTimer = 0;
+    this.playerInsidePortal = false;
+    this.pendingNextLevel = null;
+    this.pendingClearedSummary = null;
     this.pendingBossClearResult = null;
+    this.queenArenaActive = false;
+    this.queenDefeated = false;
+    this.victoryUnlockedPetId = undefined;
+    this.victoryUnlockedPetName = undefined;
     this.hp = Math.max(1, this.hp);
 
     this.spawnTimer = 0.75;
@@ -627,6 +658,11 @@ export class GameSimulation {
     this.palitoLoveTimer = 0;
     this.palitoCharmActiveTimer = 0;
     this.sapucaiCryTimer = 0;
+    this.tucanStormTimer = 0;
+    this.tucanStormRadius = 0;
+    this.tucanFlockPending = 0;
+    this.tucanFlockTimer = 0;
+    this.frog.beakSnapTimer = 0;
     this.invasionIntensity = 0;
     this.invasionAlertLabel = null;
     this.prevInvasionStage = 0;
@@ -676,7 +712,14 @@ export class GameSimulation {
     this.cachedLoadout = null;
     this.superSaiyanAnnounced = false;
     this.portal = null;
+    this.playerInsidePortal = false;
+    this.pendingNextLevel = null;
+    this.pendingClearedSummary = null;
     this.pendingBossClearResult = null;
+    this.queenArenaActive = false;
+    this.queenDefeated = false;
+    this.victoryUnlockedPetId = undefined;
+    this.victoryUnlockedPetName = undefined;
     this.playerX = Math.min(190, this.width * 0.16);
     this.playerY = this.height * 0.5;
     this.playerVx = 0;
@@ -708,15 +751,23 @@ export class GameSimulation {
     this.palitoLoveRadius = 0;
     this.palitoCharmActiveTimer = 0;
     this.sapucaiCryTimer = 0;
+    this.tucanStormTimer = 0;
+    this.tucanStormRadius = 0;
+    this.tucanFlockPending = 0;
+    this.tucanFlockTimer = 0;
     this.batricioRainPending = 0;
     this.batricioRainTimer = 0;
     this.clearedLevelSummary = null;
 
     this.speciesLevels = createInitialSpeciesLevels();
-    this.unlockedSpecies = loadUnlockedSpecies();
-    this.unlockedPets = loadUnlockedPets();
-    const storedPet = loadSelectedPet();
-    this.selectedPet = isPetUnlocked(storedPet, this.unlockedPets) ? storedPet : 'batricio';
+    if (typeof window !== 'undefined') {
+      this.unlockedSpecies = loadUnlockedSpecies();
+      this.unlockedPets = loadUnlockedPets();
+      const storedPet = loadSelectedPet();
+      this.selectedPet = isPetUnlocked(storedPet, this.unlockedPets) ? storedPet : 'batricio';
+    } else if (!isPetUnlocked(this.selectedPet, this.unlockedPets)) {
+      this.selectedPet = 'batricio';
+    }
     this.levelIndex = 1;
     this.miniBossDefeatedForLevel = false;
     this.waveIndex = 0;
@@ -770,6 +821,7 @@ export class GameSimulation {
       faconSlashTimer: 0,
       ponchoBlockTimer: 0,
       singingTimer: 0,
+      beakSnapTimer: 0,
     };
     this.mafiaCats = [];
     this.poisonFrogs = [];
@@ -1140,6 +1192,64 @@ export class GameSimulation {
         life: 2.1,
         maxLife: 2.1,
       });
+    } else if (this.selectedPet === 'tucan') {
+      // TUCÁN TUCUMANO: ¡TORMENTA DE LAS YUNGAS!! — shockwave + 8 staggered piercing feather salvos!
+      this.tucanStormTimer = 0.78;
+      this.tucanStormRadius = 48;
+      this.tucanFlockPending = Math.max(1, profile.squadSize);
+      this.tucanFlockTimer = 0.03;
+      this.tucanFlockDamage = profile.enemyDamage;
+      this.frog.beakSnapTimer = 0.34;
+      addScreenShakeTrauma(this.shakeState, 0.54);
+      soundEngine.playTucanStorm();
+
+      for (const eb of this.enemyBullets) {
+        if (!eb.active) continue;
+        if (
+          checkCircleCollision(this.playerX, this.playerY, profile.bulletClearRadius, eb.x, eb.y, eb.radius) ||
+          checkCircleCollision(this.frog.x, this.frog.y, profile.bulletClearRadius, eb.x, eb.y, eb.radius)
+        ) {
+          eb.active = false;
+          this.spawnBurst(eb.x, eb.y, '#F59E0B', 4, 150, false);
+        }
+      }
+
+      for (const enemy of this.enemies) {
+        if (enemy.dying) continue;
+        if (
+          checkCircleCollision(this.playerX, this.playerY, profile.damageRadius, enemy.x, enemy.y, enemy.radius) ||
+          checkCircleCollision(this.frog.x, this.frog.y, profile.damageRadius, enemy.x, enemy.y, enemy.radius)
+        ) {
+          enemy.hp -= profile.enemyDamage;
+          enemy.hitFlashTimer = 0.08;
+          enemy.slowTimer = Math.max(enemy.slowTimer, profile.stunSec);
+          enemy.slowFactor = Math.max(enemy.slowFactor, 0.56);
+          enemy.x = Math.min(this.width - 36, enemy.x + profile.knockbackX);
+          this.spawnBurst(enemy.x, enemy.y, '#4ADE80', 6, 175, true);
+        }
+      }
+
+      if (this.boss.active && this.boss.dyingTimer <= 0 && profile.bossDamage > 0) {
+        this.boss.hp -= profile.bossDamage;
+        this.boss.hitFlashTimer = 0.08;
+        triggerBossHitShake(this.shakeState, {
+          damage: profile.bossDamage,
+          heavy: true,
+          impactDirX: this.boss.x - this.frog.x,
+          impactDirY: this.boss.y - this.frog.y,
+        });
+        this.spawnBurst(this.boss.x - 24, this.boss.y, '#F59E0B', 12, 210, true);
+      }
+
+      this.callouts.push({
+        x: this.frog.x + 28,
+        y: this.frog.y - 32,
+        vy: -34,
+        text: profile.calloutText,
+        color: profile.calloutColor,
+        life: 1.5,
+        maxLife: 1.5,
+      });
     } else {
       // SAPO BATRICIO: Llamado de Apareamiento — sings croaks summoning a rain of poisonous female frogs!
       this.specialPulseTimer = 0.45;
@@ -1326,6 +1436,11 @@ export class GameSimulation {
       this.sapucaiCryTimer = Math.max(0, this.sapucaiCryTimer - dt);
     }
 
+    if (this.tucanStormTimer > 0) {
+      this.tucanStormTimer = Math.max(0, this.tucanStormTimer - dt);
+      this.tucanStormRadius += 1180 * dt;
+    }
+
     if (this.banner) {
       this.banner.ttl -= dt;
       if (this.banner.ttl <= 0) this.banner = null;
@@ -1349,6 +1464,7 @@ export class GameSimulation {
     this.updateMafiaCats(dt);
     this.updatePoisonFrogs(dt);
     this.updateInfernalesRiders(dt);
+    this.updateTucanFlock(dt);
     this.updateWavesAndSpawns(dt);
     this.updatePickups(dt);
     this.updateAcidPools(dt);
@@ -1376,7 +1492,7 @@ export class GameSimulation {
 
     if (p.phase === 'forming') {
       // Swirling boss-defeat particles condense inward into the swirling dimensional rift!
-      p.radius = p.maxRadius * (0.18 + 0.82 * Math.sin(p.progress * Math.PI * 0.5));
+      p.radius = p.maxRadius * (0.2 + 0.8 * Math.sin(p.progress * Math.PI * 0.5));
       for (const pt of this.particlePool.items) {
         if (!pt.active) continue;
         const dx = p.x - pt.x;
@@ -1391,7 +1507,7 @@ export class GameSimulation {
       if (p.progress >= 1) {
         p.phase = 'entering';
         p.progress = 0;
-        p.duration = 1.65;
+        p.duration = 1.45;
         p.radius = p.maxRadius;
         this.portalOriginX = this.playerX;
         this.portalOriginY = this.playerY;
@@ -1406,25 +1522,54 @@ export class GameSimulation {
       this.playerVx = (p.x - this.portalOriginX) * 0.6;
       this.playerVy = (p.y - this.portalOriginY) * 0.6;
       this.heroBankAngle = Math.max(-1, Math.min(1, (p.y - this.portalOriginY) / 220));
-      const scaleFade = Math.max(0.08, 1 - Math.max(0, (p.progress - 0.58) / 0.42) * 0.92);
+      const scaleFade = Math.max(0.02, 1 - Math.max(0, (p.progress - 0.52) / 0.48) * 0.98);
       this.playerScaleX = scaleFade;
       this.playerScaleY = scaleFade;
-      this.frog.x += (this.playerX - 28 * scaleFade - this.frog.x) * Math.min(1, dt * 10);
-      this.frog.y += (this.playerY - 22 * scaleFade - this.frog.y) * Math.min(1, dt * 10);
+      this.frog.x += (this.playerX - 28 * scaleFade - this.frog.x) * Math.min(1, dt * 12);
+      this.frog.y += (this.playerY - 22 * scaleFade - this.frog.y) * Math.min(1, dt * 12);
 
       if (Math.random() < 0.45) {
         this.spawnBurst(p.x + (Math.random() - 0.5) * 40, p.y + (Math.random() - 0.5) * 40, '#38BDF8', 2, 110, false);
       }
 
       if (p.progress >= 1) {
+        // Protagonist & pet vanish completely inside the portal before the rift closes!
+        this.playerInsidePortal = true;
+        this.spawnBurst(p.x, p.y, '#38BDF8', 22, 200, true);
+        this.spawnBurst(p.x, p.y, '#FEF08A', 14, 160, false);
+        p.phase = 'closing';
+        p.progress = 0;
+        p.duration = 0.46;
+      }
+      return;
+    }
+
+    if (p.phase === 'closing') {
+      this.playerInsidePortal = true;
+      p.radius = p.maxRadius * Math.max(0, 1 - p.progress);
+      if (p.progress >= 1) {
         this.playerScaleX = 1;
         this.playerScaleY = 1;
         this.portal = null;
+        if (this.pendingNextLevel) {
+          this.levelIndex = this.pendingNextLevel;
+          this.pendingNextLevel = null;
+          this.miniBossDefeatedForLevel = false;
+        }
+        if (this.pendingClearedSummary) {
+          this.clearedLevelSummary = this.pendingClearedSummary;
+          this.pendingClearedSummary = null;
+        }
         const result = this.pendingBossClearResult ?? 'level_clear';
         this.pendingBossClearResult = null;
         if (result === 'level_clear') {
+          this.checkLiveHighScoreProgress(true);
+          syncLiveHighScore(Math.round(this.score), this.maxCombo, this.levelIndex);
           this.clearInputs();
+          soundEngine.playMenuTransitionBridge();
           this.setStatus('level_clear');
+        } else if (result === 'queen_encounter') {
+          this.enterQueenMothershipArena();
         } else {
           this.finalizeRunRecord(true);
           soundEngine.playVictory();
@@ -1435,6 +1580,7 @@ export class GameSimulation {
     }
 
     // phase === 'exiting' (Levels 2-5 start: hero emerges out of the rift linked to the prior world!)
+    this.playerInsidePortal = false;
     const targetX = Math.min(195, this.width * 0.19);
     const targetY = this.height * 0.5;
     const easeOut = 1 - Math.pow(1 - p.progress, 3);
@@ -1456,6 +1602,61 @@ export class GameSimulation {
       this.portal = null;
       this.spawnBurst(this.playerX, this.playerY, '#38BDF8', 16, 195, true);
     }
+  }
+
+  private enterQueenMothershipArena() {
+    this.queenArenaActive = true;
+    this.queenDefeated = false;
+    this.boss = this.createEmptyBoss(5, false, true);
+    this.enemies = [];
+    this.acidPools = [];
+    this.vortexes = [];
+    this.pickups = [];
+    this.callouts = [];
+    for (const b of this.playerBullets) b.active = false;
+    for (const eb of this.enemyBullets) eb.active = false;
+    clearParticlePool(this.particlePool);
+    resetScreenShakeState(this.shakeState);
+    this.hitstopTimer = 0;
+    this.defeatBeatTimer = 0;
+    this.windForceX = 0;
+    this.playerInsidePortal = false;
+    this.hp = Math.min(this.maxHp, Math.max(1, this.hp) + 1);
+    this.playerInvulnTimer = Math.max(this.playerInvulnTimer, 2.0);
+
+    const entryX = Math.min(130, this.width * 0.14);
+    const entryY = this.height * 0.5;
+    this.playerX = entryX - 24;
+    this.playerY = entryY;
+    this.playerScaleX = 0.28;
+    this.playerScaleY = 0.28;
+    this.frog.x = this.playerX - 24;
+    this.frog.y = this.playerY - 18;
+    this.portalOriginX = entryX;
+    this.portalOriginY = entryY;
+    this.portal = {
+      phase: 'exiting',
+      x: entryX,
+      y: entryY,
+      radius: 84,
+      maxRadius: 84,
+      progress: 0,
+      duration: 1.15,
+      textureTarget: 'queen_mothership',
+      label: 'COLMENA NODRIZA · BATALLA FINAL',
+    };
+
+    soundEngine.restartLevelMusic(5);
+    soundEngine.syncMusicTempo(true, 2);
+    soundEngine.playPortalOpen();
+
+    this.banner = {
+      title: '¡COLMENA DE LA REINA NODRIZA!',
+      detail: 'Batalla final por la Tierra · ¡Derrotá a la Emperatriz!',
+      accentColor: '#F43F5E',
+      ttl: 3.2,
+    };
+    this.emitHud();
   }
 
   private updatePlayer(dt: number) {
@@ -1584,6 +1785,9 @@ export class GameSimulation {
     if ((this.frog.singingTimer ?? 0) > 0) {
       this.frog.singingTimer = Math.max(0, (this.frog.singingTimer ?? 0) - dt);
     }
+    if ((this.frog.beakSnapTimer ?? 0) > 0) {
+      this.frog.beakSnapTimer = Math.max(0, (this.frog.beakSnapTimer ?? 0) - dt);
+    }
 
     const pet = this.selectedPet;
 
@@ -1682,6 +1886,36 @@ export class GameSimulation {
       } else if (pet === 'carpincho') {
         // Carpincho Matero NO lanza proyectiles: solo protege con su poncho y pelea cuerpo a cuerpo con facón
         this.frog.bubbleTimer = 0.5;
+      } else if (pet === 'tucan') {
+        // Tucán Tucumano dispara plumas doradas perforantes alternando un leve ángulo vertical
+        this.frog.bubbleTimer = 0.38;
+        const altVy = Math.sin(this.time * 14) >= 0 ? -22 : 22;
+        this.spawnPlayerBullet(
+          {
+            kind: 'tucan_feather',
+            offsetX: 20,
+            offsetY: -2,
+            vx: 820,
+            vy: altVy,
+            gravity: 0,
+            drag: 1,
+            bounces: 0,
+            damage: Math.round(this.config.player.frogAlly.bubbleDamage * 1.3),
+            radius: 7,
+            color: '#F59E0B',
+            glowColor: '#4ADE80',
+            slowFactor: 0,
+            acidDps: 0,
+            acidRadius: 0,
+            armorPierce: true,
+            chainAcid: false,
+            pullStrength: 0,
+            spawnsVortex: false,
+            piercing: true,
+          },
+          this.frog.x + 20,
+          this.frog.y - 2
+        );
       } else {
         // Sapo Batricio fires buoyant dew bubbles
         this.frog.bubbleTimer = 0.44;
@@ -1944,6 +2178,67 @@ export class GameSimulation {
             });
           }
         }
+      } else if (pet === 'tucan') {
+        // TUCÁN TUCUMANO: Picotazo sónico que parte balas cercanas y golpea insectos/jefes de cerca
+        const hasNearbyBullet = this.enemyBullets.some(
+          (eb) => eb.active && checkCircleCollision(this.frog.x, this.frog.y, 145, eb.x, eb.y, eb.radius)
+        );
+        const hasNearbyEnemy = this.enemies.some(
+          (en) => !en.dying && checkCircleCollision(this.frog.x + 22, this.frog.y, TUCAN_PECK_RANGE, en.x, en.y, en.radius)
+        );
+        const hasNearbyBoss =
+          this.boss.active &&
+          this.boss.dyingTimer <= 0 &&
+          checkCircleCollision(this.frog.x + 22, this.frog.y, TUCAN_PECK_RANGE, this.boss.x, this.boss.y, this.boss.radius);
+
+        if (hasNearbyBullet || hasNearbyEnemy || hasNearbyBoss) {
+          this.frog.tongueCooldown = this.config.player.frogAlly.tongueCooldownSec * 0.84;
+          this.frog.beakSnapTimer = 0.28;
+          soundEngine.playTucanPeck();
+
+          for (const eb of this.enemyBullets) {
+            if (eb.active && checkCircleCollision(this.frog.x, this.frog.y, 145, eb.x, eb.y, eb.radius)) {
+              eb.active = false;
+              this.score += 50;
+              this.specialCooldown = Math.max(0, this.specialCooldown - 0.65);
+              this.spawnBurst(eb.x, eb.y, '#FACC15', 5, 145, false);
+            }
+          }
+
+          for (const en of this.enemies) {
+            if (!en.dying && checkCircleCollision(this.frog.x + 22, this.frog.y, TUCAN_PECK_RANGE, en.x, en.y, en.radius)) {
+              en.hp -= this.config.player.frogAlly.bubbleDamage * 2.5;
+              en.hitFlashTimer = 0.08;
+              en.slowTimer = Math.max(en.slowTimer, 1.4);
+              en.slowFactor = Math.max(en.slowFactor, 0.45);
+              en.x = Math.min(this.width - 36, en.x + 34);
+              this.spawnBurst(en.x, en.y, '#4ADE80', 8, 165, true);
+            }
+          }
+
+          if (hasNearbyBoss) {
+            const peckDmg = this.config.player.frogAlly.bubbleDamage * 2.0;
+            this.boss.hp -= peckDmg;
+            this.boss.hitFlashTimer = 0.06;
+            triggerBossHitShake(this.shakeState, {
+              damage: peckDmg,
+              heavy: true,
+              impactDirX: this.boss.x - this.frog.x,
+              impactDirY: this.boss.y - this.frog.y,
+            });
+            this.spawnBurst(this.boss.x - 24, this.boss.y, '#F59E0B', 8, 175, true);
+          }
+
+          this.callouts.push({
+            x: this.frog.x + 20,
+            y: this.frog.y - 22,
+            vy: -36,
+            text: '¡PICOTAZO!',
+            color: '#F59E0B',
+            life: 0.78,
+            maxLife: 0.78,
+          });
+        }
       } else {
         // SAPO BATRICIO: Signature sticky toad tongue lash ("¡CROAC!")
         const target = pickFrogTongueTarget(
@@ -1991,6 +2286,48 @@ export class GameSimulation {
           }
         }
       }
+    }
+  }
+
+  private updateTucanFlock(dt: number) {
+    if (this.tucanFlockPending <= 0) return;
+    this.tucanFlockTimer -= dt;
+    if (this.tucanFlockTimer > 0) return;
+    this.tucanFlockPending--;
+    this.tucanFlockTimer = 0.14;
+
+    const lanes = [0.22, 0.5, 0.78];
+    const jitter = ((this.tucanFlockPending % 3) - 1) * 0.06;
+    for (let i = 0; i < lanes.length; i++) {
+      const y = Math.max(64, Math.min(this.height - 64, this.height * (lanes[i] + jitter)));
+      const vy = (i - 1) * 45;
+      this.spawnPlayerBullet(
+        {
+          kind: 'tucan_feather',
+          offsetX: 0,
+          offsetY: 0,
+          vx: 940,
+          vy,
+          gravity: 0,
+          drag: 1,
+          bounces: 0,
+          damage: Math.round(this.tucanFlockDamage * 0.65),
+          radius: 9,
+          color: i % 2 === 0 ? '#F59E0B' : '#4ADE80',
+          glowColor: '#FEF08A',
+          slowFactor: 0.15,
+          acidDps: 0,
+          acidRadius: 0,
+          armorPierce: true,
+          chainAcid: false,
+          pullStrength: 0,
+          spawnsVortex: false,
+          piercing: true,
+          clearsEnemyBullets: true,
+        },
+        24,
+        y
+      );
     }
   }
 
@@ -2371,8 +2708,31 @@ export class GameSimulation {
     this.emitHud();
   }
 
+  private spawnQueenBossEncounter() {
+    this.boss = this.createEmptyBoss(5, false, true);
+    this.boss.active = true;
+    this.boss.x = this.width + 120;
+    this.boss.y = this.height * 0.5;
+    this.boss.targetX = Math.max(this.width * 0.7, this.width - 170);
+    soundEngine.playBossWarning();
+    this.banner = {
+      title: `¡${QUEEN_BOSS_CONFIG.name}!`,
+      detail: QUEEN_BOSS_CONFIG.mechanicHint,
+      accentColor: '#F43F5E',
+      ttl: 3.4,
+    };
+    this.emitHud();
+  }
+
   private updateWavesAndSpawns(dt: number) {
     if (this.boss.active) return;
+
+    if (this.queenArenaActive) {
+      if (!this.queenDefeated) {
+        this.spawnQueenBossEncounter();
+      }
+      return;
+    }
 
     const currentWave = this.config.waves[this.waveIndex];
     if (!currentWave || currentWave.level !== this.levelIndex) {
@@ -3310,7 +3670,7 @@ export class GameSimulation {
     const b = this.boss;
     if (!b.active) return;
 
-    const bossCfg = this.getActiveBossConfig(b.level, b.isMiniBoss);
+    const bossCfg = this.getActiveBossConfig(b.level, b.isMiniBoss, Boolean(b.isQueenBoss));
     b.age += dt;
     if (b.hitFlashTimer > 0) b.hitFlashTimer = Math.max(0, b.hitFlashTimer - dt);
 
@@ -3365,10 +3725,37 @@ export class GameSimulation {
             unlockedPetName = PET_CATALOG.find((p) => p.id === bossCfg.unlocksPet)?.name;
           }
 
-          if (b.level < 5) {
+          if (b.isQueenBoss) {
+            this.queenDefeated = true;
+            for (const eb of this.enemyBullets) eb.active = false;
+            this.enemies = [];
+            this.acidPools = [];
+            this.vortexes = [];
+            this.pickups = [];
+            this.windForceX = 0;
+
+            if (unlockedPetId) {
+              this.victoryUnlockedPetId = unlockedPetId;
+              this.victoryUnlockedPetName = unlockedPetName ?? 'Tucán Tucumano';
+            }
+            this.banner = {
+              title: '¡LA REINA NODRIZA DERROTADA!',
+              detail: '¡La Colmena Xenomorfa colapsa y los cielos de la Tierra son libres!',
+              accentColor: '#FACC15',
+              ttl: 4.0,
+            };
+            this.checkLiveHighScoreProgress(true);
+            this.finalizeRunRecord(true);
+            soundEngine.stopMusic();
+            soundEngine.playBossClearAnimeTheme();
+            soundEngine.playVictory();
+            this.spawnBurst(b.x, b.y, '#F43F5E', 30, 260, true);
+            this.spawnBurst(b.x, b.y, '#FACC15', 26, 230, true);
+            this.setStatus('victory');
+          } else if (b.level < 5) {
             const nextLevel = (b.level + 1) as LevelNumber;
-            const nextWave = this.config.waves[this.waveIndex];
-            this.clearedLevelSummary = {
+            const nextWave = this.config.waves.find((w) => w.level === nextLevel);
+            this.pendingClearedSummary = {
               clearedLevel: b.level,
               nextLevel,
               bossName: bossCfg.name,
@@ -3378,6 +3765,7 @@ export class GameSimulation {
               unlockedPetId,
               unlockedPetName,
             };
+            this.pendingNextLevel = nextLevel;
 
             for (const eb of this.enemyBullets) eb.active = false;
             this.enemies = [];
@@ -3389,13 +3777,11 @@ export class GameSimulation {
               title: `¡JEFE NV.${b.level} DERROTADO!`,
               detail: `Portal abierto hacia el Nivel ${nextLevel} — ¡Entrando!`,
               accentColor: '#38BDF8',
-              ttl: 3.2,
+              ttl: 3.4,
             };
 
-            this.levelIndex = nextLevel;
-            this.miniBossDefeatedForLevel = false;
-            this.checkLiveHighScoreProgress();
-            syncLiveHighScore(Math.round(this.score), this.maxCombo, this.levelIndex);
+            this.checkLiveHighScoreProgress(true);
+            syncLiveHighScore(Math.round(this.score), this.maxCombo, nextLevel);
             soundEngine.stopMusic();
             soundEngine.playBossClearAnimeTheme();
             soundEngine.playPortalOpen();
@@ -3408,7 +3794,7 @@ export class GameSimulation {
               radius: 16,
               maxRadius: 84,
               progress: 0,
-              duration: 1.55,
+              duration: 1.35,
               textureTarget: LEVEL_LANDSCAPES[nextLevel],
               label: `PORTAL · NIVEL ${nextLevel}`,
             };
@@ -3423,11 +3809,11 @@ export class GameSimulation {
             this.windForceX = 0;
             this.banner = {
               title: '¡ESCORPIÓN EMPERADOR DERROTADO!',
-              detail: 'Portal hacia La Reina Nodriza abierto — ¡Próxima actualización!',
+              detail: 'Portal hacia La Reina Nodriza abierto — ¡Entrando a la Colmena!',
               accentColor: '#F43F5E',
               ttl: 3.4,
             };
-            this.checkLiveHighScoreProgress();
+            this.checkLiveHighScoreProgress(true);
             soundEngine.stopMusic();
             soundEngine.playBossClearAnimeTheme();
             soundEngine.playPortalOpen();
@@ -3440,11 +3826,11 @@ export class GameSimulation {
               radius: 18,
               maxRadius: 92,
               progress: 0,
-              duration: 1.65,
+              duration: 1.35,
               textureTarget: 'queen_mothership',
               label: 'PORTAL · LA REINA NODRIZA',
             };
-            this.pendingBossClearResult = 'victory';
+            this.pendingBossClearResult = 'queen_encounter';
             this.emitHud();
           }
         }
@@ -3480,11 +3866,14 @@ export class GameSimulation {
       addScreenShakeTrauma(this.shakeState, 0.5);
       this.spawnBurst(b.x, b.y, '#F43F5E', 24, 280, true);
       soundEngine.playBossWarning();
+      if (b.isQueenBoss) {
+        soundEngine.syncMusicTempo(true, 2);
+      }
       this.callouts.push({
         x: b.x - 20,
         y: b.y - 50,
         vy: -25,
-        text: '¡FASE 2: SOBRECARGA!',
+        text: b.isQueenBoss ? '¡COLMENA ENFURECIDA · FASE 2!' : '¡FASE 2: SOBRECARGA!',
         color: '#FB7185',
         life: 1.5,
         maxLife: 1.5,
@@ -3575,7 +3964,7 @@ export class GameSimulation {
       }
 
       // 5) Lv.5 ESCORPIÓN EMPERADOR (5 Mecánicas): ráfaga de viento andino + aguijón supremo
-      if (b.level === 5) {
+      if (b.level === 5 && !b.isQueenBoss) {
         if (b.windActiveTimer > 0) {
           b.windActiveTimer = Math.max(0, b.windActiveTimer - dt);
           this.windForceX = b.phase === 2 ? -142 : -112;
@@ -3597,11 +3986,139 @@ export class GameSimulation {
           }
         }
       }
+
+      // 6) JEFE SUPREMO: LA REINA NODRIZA — seguimiento, tejido sinuoso en Fase 2 y Pulso de Colmena
+      if (b.isQueenBoss) {
+        const dy = this.playerY - b.y;
+        b.y += Math.max(-72, Math.min(72, dy * (b.phase === 2 ? 0.65 : 0.42))) * dt;
+        b.y = Math.max(b.radius + 64, Math.min(this.height - b.radius - 56, b.y));
+        if (b.phase === 2) {
+          b.x = b.targetX + Math.sin(b.age * 1.35) * 28;
+          if (b.windActiveTimer > 0) {
+            b.windActiveTimer = Math.max(0, b.windActiveTimer - dt);
+            this.windForceX = -95;
+          } else {
+            b.windCooldown -= dt;
+            if (b.windCooldown <= 0) {
+              b.windActiveTimer = 2.0;
+              b.windCooldown = 5.4;
+              soundEngine.playWindGust();
+              this.callouts.push({
+                x: b.x - 34,
+                y: b.y - 58,
+                vy: -24,
+                text: '¡PULSO DE LA COLMENA!',
+                color: '#F43F5E',
+                life: 1.2,
+                maxLife: 1.2,
+              });
+            }
+          }
+        }
+      }
     }
 
     if (b.windupTimer > 0) {
       b.windupTimer -= dt;
       if (b.windupTimer <= 0) {
+        if (b.isQueenBoss) {
+          const qMult = b.phase === 2 ? 1.2 : 1.06;
+          if (b.windupKind === 'beam') {
+            const halfLanes = b.phase === 2 ? 2 : 1;
+            for (let k = -halfLanes; k <= halfLanes; k++) {
+              this.spawnEnemyBullet(
+                b.x - 48,
+                b.y + k * 14,
+                -490 * qMult,
+                k * 26 * qMult,
+                k === 0 ? '#FACC15' : '#F43F5E',
+                'sniper'
+              );
+            }
+          } else if (b.windupKind === 'gravity_well') {
+            this.spawnEnemyBullet(
+              b.x - 42,
+              b.y,
+              -155 * qMult,
+              (this.playerY - b.y) * 0.2,
+              '#C084FC',
+              'gravity_orb',
+              { radius: 15 }
+            );
+            const flankers = b.phase === 2 ? [-2, -1, 1, 2] : [-1, 1];
+            for (const s of flankers) {
+              this.spawnEnemyBullet(
+                b.x - 36,
+                b.y + s * 22,
+                -295 * qMult,
+                s * 68 * qMult,
+                '#FACC15',
+                'stinger'
+              );
+            }
+          } else if (b.windupKind === 'bounce_orb') {
+            const eggs = b.phase === 2 ? 5 : 3;
+            for (let i = 0; i < eggs; i++) {
+              const vy = (-230 + i * 105) * qMult;
+              this.spawnEnemyBullet(b.x - 34, b.y, (-270 - i * 24) * qMult, vy, '#F43F5E', 'bounce_orb', {
+                gravity: 470,
+                bounces: 4,
+                radius: 10,
+              });
+            }
+          } else if (b.windupKind === 'boomerang') {
+            const blades = b.phase === 2 ? 6 : 4;
+            for (let i = 0; i < blades; i++) {
+              const spread = (i - (blades - 1) / 2) * 95 * qMult;
+              this.spawnEnemyBullet(b.x - 36, b.y, -405 * qMult, spread, '#FACC15', 'boomerang', {
+                accelX: 325 * qMult,
+                radius: 9.5,
+              });
+            }
+          } else if (b.windupKind === 'dash') {
+            const adx = this.playerX - b.x;
+            const ady = this.playerY - b.y;
+            const baseAng = Math.atan2(ady, adx);
+            for (let s = -2; s <= 2; s++) {
+              const ang = baseAng + s * 0.14;
+              this.spawnEnemyBullet(
+                b.x - 42,
+                b.y,
+                Math.cos(ang) * 410 * qMult,
+                Math.sin(ang) * 410 * qMult,
+                '#FACC15',
+                'stinger'
+              );
+            }
+            const ring = b.phase === 2 ? 10 : 6;
+            for (let i = 0; i < ring; i++) {
+              const ang = (i / ring) * Math.PI * 2;
+              this.spawnEnemyBullet(
+                b.x - 24,
+                b.y,
+                (Math.cos(ang) * 210 - 70) * qMult,
+                Math.sin(ang) * 210 * qMult,
+                '#FB7185',
+                'spore'
+              );
+            }
+          } else {
+            const fanCount = b.phase === 2 ? 9 : 7;
+            for (let i = 0; i < fanCount; i++) {
+              const ang = Math.PI * 0.68 + (i / (fanCount - 1)) * Math.PI * 0.64;
+              this.spawnEnemyBullet(
+                b.x - 36,
+                b.y,
+                Math.cos(ang) * 275 * qMult,
+                Math.sin(ang) * 275 * qMult,
+                '#F43F5E',
+                'stinger'
+              );
+            }
+          }
+          b.fireTimer = bossCfg.fireInterval * (b.phase === 2 ? 0.74 : 1);
+          return;
+        }
         const bossShotMult = b.level === 1 ? 0.8 : Math.min(1.22, 0.92 + (b.level - 2) * 0.09);
         if (b.windupKind === 'beam') {
           const lanes = b.level >= 4 ? 3 : 2;
@@ -3722,10 +4239,28 @@ export class GameSimulation {
         }
         b.fireTimer = bossCfg.fireInterval * (b.phase === 2 ? 0.76 : 1);
       }
-    } else if (b.x <= b.targetX + 12) {
+    } else if (b.x <= b.targetX + (b.isQueenBoss ? 36 : 12)) {
       b.fireTimer -= dt;
       if (b.fireTimer <= 0) {
         const roll = Math.random();
+        if (b.isQueenBoss) {
+          const patternCycle: Array<typeof b.windupKind> = [
+            'beam',
+            'bounce_orb',
+            'gravity_well',
+            'boomerang',
+            'fan',
+            'dash',
+          ];
+          const idx = Math.floor((b.age * 1.7 + roll * 6) % patternCycle.length);
+          b.windupKind = patternCycle[idx] ?? 'fan';
+          b.windupTimer = b.windupKind === 'beam' || b.windupKind === 'gravity_well' ? 0.54 : 0.36;
+          const escortCap = b.phase === 2 ? 4 : 2;
+          if (this.enemies.length < escortCap && Math.random() < (b.phase === 2 ? 0.58 : 0.38)) {
+            this.spawnEnemy(Math.random() < 0.55 ? 'hornet' : 'flanker');
+          }
+          return;
+        }
         if (b.level === 1) {
           // Lv.1 Trilobites: 1 bespoke primary mechanic (carapace + radial fossil burst)
           b.windupKind = b.isMiniBoss
@@ -3920,7 +4455,8 @@ export class GameSimulation {
     const waveInLevel = wave && wave.level === this.levelIndex
       ? Math.max(1, levelWaves.indexOf(wave) + 1)
       : levelWaves.length;
-    const bossCfg = this.getActiveBossConfig(this.levelIndex, this.boss.isMiniBoss);
+    const isQueenContext = Boolean(this.boss.isQueenBoss) || (this.queenArenaActive && !this.queenDefeated);
+    const bossCfg = this.getActiveBossConfig(this.levelIndex, this.boss.isMiniBoss, isQueenContext);
     const loadout = this.getLoadout();
     const maxCd =
       loadout.utriculariaLevel > 0
@@ -3995,7 +4531,9 @@ export class GameSimulation {
           ? Number(Math.max(...this.mafiaCats.map((c) => c.life)).toFixed(1))
           : 0,
       activeSpecialLabel:
-        this.mafiaCats.length > 0
+        this.tucanStormTimer > 0 || this.tucanFlockPending > 0
+          ? 'Yungas'
+          : this.mafiaCats.length > 0
           ? 'Mafia Gatuna'
           : this.infernalesRiders.length > 0 || this.sapucaiCryTimer > 0
           ? '¡Infernales!'
@@ -4005,7 +4543,9 @@ export class GameSimulation {
           ? 'Ranitas Venenosas'
           : null,
       activeSpecialRemainingSec:
-        this.mafiaCats.length > 0
+        this.tucanStormTimer > 0 || this.tucanFlockPending > 0
+          ? Number(Math.max(this.tucanStormTimer, this.tucanFlockPending * 0.14 + 0.4).toFixed(1))
+          : this.mafiaCats.length > 0
           ? Number(Math.max(...this.mafiaCats.map((c) => c.life)).toFixed(1))
           : this.infernalesRiders.length > 0 || this.sapucaiCryTimer > 0
           ? Number(
@@ -4021,11 +4561,15 @@ export class GameSimulation {
           : 0,
       bossActive: this.boss.active,
       isMiniBoss: this.boss.isMiniBoss,
+      queenArenaActive: this.queenArenaActive,
+      isQueenBoss: Boolean(this.boss.isQueenBoss),
       bossName: bossCfg.name,
       bossSubtitle: bossCfg.subtitle,
       bossHp: Math.max(0, Math.round(this.boss.hp)),
       bossMaxHp: Math.round(this.boss.maxHp),
       bossPhase: this.boss.phase,
+      victoryUnlockedPetId: this.victoryUnlockedPetId,
+      victoryUnlockedPetName: this.victoryUnlockedPetName,
       banner: this.banner ? { ...this.banner } : null,
       clearedLevelSummary: this.clearedLevelSummary ? { ...this.clearedLevelSummary } : null,
       enemiesDefeated: this.enemiesDefeated,
@@ -4061,6 +4605,7 @@ export class GameSimulation {
       invasionAlertLabel: this.invasionAlertLabel,
       superSaiyanActive: loadout.isSuperSaiyanFusion,
       portal: this.portal,
+      hidePlayerForPortal: this.playerInsidePortal,
       shakeX: shake.offsetX,
       shakeY: shake.offsetY,
       shakeAngleRad: shake.angleRad,
@@ -4087,6 +4632,9 @@ export class GameSimulation {
       palitoLoveTimer: this.palitoLoveTimer,
       palitoLoveRadius: this.palitoLoveRadius,
       sapucaiCryTimer: this.sapucaiCryTimer,
+      tucanStormTimer: this.tucanStormTimer,
+      tucanStormRadius: this.tucanStormRadius,
+      queenArenaActive: this.queenArenaActive,
       speciesLevels: this.speciesLevels,
       frog: this.frog,
       mafiaCats: this.mafiaCats,

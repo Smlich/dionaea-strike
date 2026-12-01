@@ -202,6 +202,7 @@ export interface BossState {
   active: boolean;
   level: LevelNumber;
   isMiniBoss: boolean;
+  isQueenBoss?: boolean;
   x: number;
   y: number;
   targetX: number;
@@ -265,6 +266,9 @@ export interface RenderState {
   palitoLoveTimer: number;
   palitoLoveRadius: number;
   sapucaiCryTimer: number;
+  tucanStormTimer?: number;
+  tucanStormRadius?: number;
+  queenArenaActive?: boolean;
   petId: PetId;
   speciesLevels: SpeciesLevels;
   primarySpecies: SpeciesId;
@@ -277,6 +281,7 @@ export interface RenderState {
   invasionAlertLabel: string | null;
   superSaiyanActive: boolean;
   portal: PortalSequenceState | null;
+  hidePlayerForPortal: boolean;
   frog: FrogCompanionState;
   mafiaCats: MafiaCatUnit[];
   poisonFrogs: PoisonFrogUnit[];
@@ -1120,61 +1125,158 @@ function drawLevelAtmosphereEffects(
   }
 }
 
+function drawQueenMothershipBackdrop(ctx: CanvasRenderingContext2D, state: RenderState) {
+  const { width, height, time, beatPulse, windForceX } = state;
+
+  // Deep crimson-obsidian Xenomorph Hive chamber gradient
+  const hiveGrad = ctx.createLinearGradient(0, 0, 0, height);
+  hiveGrad.addColorStop(0, '#09020B');
+  hiveGrad.addColorStop(0.52, '#1E0518');
+  hiveGrad.addColorStop(1, '#2D0A1E');
+  ctx.fillStyle = hiveGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  if (beatPulse > 0.01) {
+    ctx.fillStyle = `rgba(225, 29, 72, ${(beatPulse * 0.08).toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Far parallax: arching chitin ribs & bioluminescent royal-jelly conduits
+  const ribSpan = 220;
+  const ribCount = Math.ceil(width / ribSpan) + 2;
+  const farOffset = (time * 38) % ribSpan;
+  for (let i = -1; i < ribCount; i++) {
+    const rx = i * ribSpan - farOffset;
+    ctx.fillStyle = '#240718';
+    ctx.strokeStyle = '#4C0519';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(rx - 22, 0);
+    ctx.quadraticCurveTo(rx + 28, height * 0.28, rx + 8, height * 0.5);
+    ctx.quadraticCurveTo(rx + 28, height * 0.72, rx - 22, height);
+    ctx.lineTo(rx + 18, height);
+    ctx.quadraticCurveTo(rx + 56, height * 0.72, rx + 36, height * 0.5);
+    ctx.quadraticCurveTo(rx + 56, height * 0.28, rx + 18, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing golden-crimson hive conduit veins along each rib
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(rx + 6, 0);
+    ctx.quadraticCurveTo(rx + 34, height * 0.5, rx + 6, height);
+    ctx.stroke();
+  }
+
+  // Mid parallax: glowing hive egg sacs & chitin floor
+  const sacSpan = 160;
+  const sacCount = Math.ceil(width / sacSpan) + 2;
+  const midOffset = (time * 74) % sacSpan;
+  ctx.fillStyle = '#180412';
+  ctx.fillRect(0, height * 0.89, width, height * 0.11);
+  ctx.strokeStyle = '#9F1239';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(0, height * 0.89);
+  ctx.lineTo(width, height * 0.89);
+  ctx.stroke();
+
+  for (let i = -1; i < sacCount; i++) {
+    const sx = i * sacSpan - midOffset + 40;
+    const pulse = 1 + Math.sin(time * 4.5 + i * 1.3 + beatPulse * 2) * 0.1;
+    const sacRx = Math.max(4, 15 * pulse);
+    const sacRy = Math.max(5, 22 * pulse);
+    const sy = height * 0.9;
+    ctx.fillStyle = i % 2 === 0 ? '#881337' : '#9F1239';
+    ctx.strokeStyle = '#070B12';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, sacRx, sacRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.55)';
+    ctx.beginPath();
+    ctx.arc(sx - 3, sy - 6, Math.max(1.5, 4.2 * pulse), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Floating hive spores & royal-jelly embers
+  for (let i = 0; i < 16; i++) {
+    const spanW = width + 120;
+    const speedX = 95 + (i % 4) * 32 + Math.abs(windForceX) * 0.85;
+    const px = ((hash01(i * 31.7) * spanW - time * speedX) % spanW + spanW) % spanW - 60;
+    const baseY = hash01(i * 19.3) * (height * 0.84) + 28;
+    const py = baseY + Math.sin(time * 2.4 + i) * 14;
+    const rad = Math.max(1.2, 1.8 + (i % 3) * 1.1);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(250, 204, 21, 0.55)' : 'rgba(244, 63, 94, 0.5)';
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function drawEarthLevelBackdrop(ctx: CanvasRenderingContext2D, state: RenderState) {
   const { width, height, time, beatPulse, windForceX, landscape, prevLandscape, landscapeBlend, playerY } = state;
   const t = Math.max(0, Math.min(1, landscapeBlend));
 
-  const curBg = getSeamlessStageBackground(landscape);
-
-  if (curBg) {
-    const baseSpeed =
-      landscape === 'urban_viaduct'
-        ? 84
-        : landscape === 'humahuaca_andes'
-        ? 68
-        : landscape === 'city_night'
-        ? 56
-        : 52;
-
-    drawSeamlessPanorama(ctx, curBg, width, height, time, playerY, baseSpeed);
-    drawLevelAtmosphereEffects(ctx, width, height, time, beatPulse, windForceX, landscape);
+  if (state.queenArenaActive) {
+    drawQueenMothershipBackdrop(ctx, state);
   } else {
-    // Graceful procedural fallback while stage illustration loads
-    const palA = EARTH_PALETTES[prevLandscape] ?? EARTH_PALETTES.pampa_dawn;
-    const palB = EARTH_PALETTES[landscape] ?? EARTH_PALETTES.pampa_dawn;
+    const curBg = getSeamlessStageBackground(landscape);
 
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
-    skyGrad.addColorStop(0, mixRgb(palA.skyTop, palB.skyTop, t));
-    skyGrad.addColorStop(0.54, mixRgb(palA.skyMid, palB.skyMid, t));
-    skyGrad.addColorStop(1, mixRgb(palA.skyBot, palB.skyBot, t));
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, width, height);
+    if (curBg) {
+      const baseSpeed =
+        landscape === 'urban_viaduct'
+          ? 84
+          : landscape === 'humahuaca_andes'
+          ? 68
+          : landscape === 'city_night'
+          ? 56
+          : 52;
 
-    const cloudBody = mixRgb(palA.cloudBody, palB.cloudBody, t, 0.52);
-    const cloudShade = mixRgb(palA.cloudShade, palB.cloudShade, t, 0.54);
-    const cloudLit = mixRgb(palA.cloudLit, palB.cloudLit, t, 0.65);
-
-    const cloudWrapW = width + 420;
-    for (let i = 0; i < 6; i++) {
-      const speed = i < 3 ? 38 : 76;
-      const rawX = hash01(i * 41.2) * cloudWrapW - time * speed;
-      const cycleNum = Math.floor(rawX / cloudWrapW);
-      const cx = ((rawX % cloudWrapW) + cloudWrapW) % cloudWrapW - 210;
-      const cy = height * (0.14 + hash01(i * 17.9 + cycleNum * 7.3) * 0.34);
-      const scale = (i < 3 ? 0.68 : 0.96) * (0.85 + hash01(i * 9.1 + cycleNum) * 0.35);
-      drawAnimeCloudCluster(ctx, cx, cy, scale, cloudBody, cloudShade, cloudLit, i * 13 + cycleNum * 5);
-    }
-
-    if (landscape === 'pampa_dawn') {
-      drawPampaDawnTerrain(ctx, width, height, time, beatPulse);
-    } else if (landscape === 'jungle_falls') {
-      drawJungleFallsTerrain(ctx, width, height, time, beatPulse);
-    } else if (landscape === 'city_night') {
-      drawCityNightTerrain(ctx, width, height, time, beatPulse);
-    } else if (landscape === 'urban_viaduct') {
-      drawUrbanViaductTerrain(ctx, width, height, time, beatPulse);
+      drawSeamlessPanorama(ctx, curBg, width, height, time, playerY, baseSpeed);
+      drawLevelAtmosphereEffects(ctx, width, height, time, beatPulse, windForceX, landscape);
     } else {
-      drawHumahuacaAndesTerrain(ctx, width, height, time, beatPulse, windForceX);
+      // Graceful procedural fallback while stage illustration loads
+      const palA = EARTH_PALETTES[prevLandscape] ?? EARTH_PALETTES.pampa_dawn;
+      const palB = EARTH_PALETTES[landscape] ?? EARTH_PALETTES.pampa_dawn;
+
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+      skyGrad.addColorStop(0, mixRgb(palA.skyTop, palB.skyTop, t));
+      skyGrad.addColorStop(0.54, mixRgb(palA.skyMid, palB.skyMid, t));
+      skyGrad.addColorStop(1, mixRgb(palA.skyBot, palB.skyBot, t));
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      const cloudBody = mixRgb(palA.cloudBody, palB.cloudBody, t, 0.52);
+      const cloudShade = mixRgb(palA.cloudShade, palB.cloudShade, t, 0.54);
+      const cloudLit = mixRgb(palA.cloudLit, palB.cloudLit, t, 0.65);
+
+      const cloudWrapW = width + 420;
+      for (let i = 0; i < 6; i++) {
+        const speed = i < 3 ? 38 : 76;
+        const rawX = hash01(i * 41.2) * cloudWrapW - time * speed;
+        const cycleNum = Math.floor(rawX / cloudWrapW);
+        const cx = ((rawX % cloudWrapW) + cloudWrapW) % cloudWrapW - 210;
+        const cy = height * (0.14 + hash01(i * 17.9 + cycleNum * 7.3) * 0.34);
+        const scale = (i < 3 ? 0.68 : 0.96) * (0.85 + hash01(i * 9.1 + cycleNum) * 0.35);
+        drawAnimeCloudCluster(ctx, cx, cy, scale, cloudBody, cloudShade, cloudLit, i * 13 + cycleNum * 5);
+      }
+
+      if (landscape === 'pampa_dawn') {
+        drawPampaDawnTerrain(ctx, width, height, time, beatPulse);
+      } else if (landscape === 'jungle_falls') {
+        drawJungleFallsTerrain(ctx, width, height, time, beatPulse);
+      } else if (landscape === 'city_night') {
+        drawCityNightTerrain(ctx, width, height, time, beatPulse);
+      } else if (landscape === 'urban_viaduct') {
+        drawUrbanViaductTerrain(ctx, width, height, time, beatPulse);
+      } else {
+        drawHumahuacaAndesTerrain(ctx, width, height, time, beatPulse, windForceX);
+      }
     }
   }
 
@@ -2388,6 +2490,50 @@ function drawPoisonFrogsRain(ctx: CanvasRenderingContext2D, state: RenderState) 
   }
 }
 
+function drawTucanStormVfx(ctx: CanvasRenderingContext2D, state: RenderState) {
+  const timer = state.tucanStormTimer ?? 0;
+  if (timer <= 0) return;
+  const alpha = Math.min(1, timer * 1.8);
+  const r = Math.max(10, state.tucanStormRadius ?? 48);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 6.5;
+  ctx.beginPath();
+  ctx.arc(state.frog.x, state.frog.y, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#4ADE80';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.arc(state.frog.x, state.frog.y, Math.max(8, r - 18), 0, Math.PI * 2);
+  ctx.stroke();
+
+  const count = 10;
+  for (let i = 0; i < count; i++) {
+    const ang = (i / count) * Math.PI * 2 + state.time * 2.4;
+    const fx = state.frog.x + Math.cos(ang) * r;
+    const fy = state.frog.y + Math.sin(ang) * r;
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(ang);
+    ctx.fillStyle = i % 2 === 0 ? '#FACC15' : '#4ADE80';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-5, 3.5);
+    ctx.lineTo(-2, 0);
+    ctx.lineTo(-5, -3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawPalitoLoveWave(ctx: CanvasRenderingContext2D, state: RenderState) {
   if (state.palitoLoveTimer <= 0) return;
   const alpha = Math.min(1, state.palitoLoveTimer * 1.6);
@@ -3299,6 +3445,164 @@ function drawPetCompanion(ctx: CanvasRenderingContext2D, state: RenderState) {
       ctx.quadraticCurveTo(4.2, 1.6, 7.2, -0.5);
       ctx.stroke();
     }
+
+    ctx.restore();
+    return;
+  }
+
+  if (petId === 'tucan') {
+    // TUCÁN TUCUMANO: Natural flight toucan with iridescent black plumage, emerald eye ring & sonic orange-gold beak!
+    const beakSnap = frog.beakSnapTimer ?? 0;
+    if (beakSnap > 0) {
+      const p = 1 - beakSnap / 0.28;
+      ctx.save();
+      ctx.translate(frog.x + 16, frog.y - 2);
+      ctx.globalAlpha = Math.max(0.1, 1 - p * 0.85);
+      for (let arc = 0; arc < 2; arc++) {
+        const rad = Math.max(8, 22 + p * 78 + arc * 16);
+        ctx.strokeStyle = arc === 0 ? '#F59E0B' : '#4ADE80';
+        ctx.lineWidth = 4 - arc * 1.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, -Math.PI * 0.34, Math.PI * 0.34);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(frog.x, frog.y);
+    const tilt = Math.max(-0.22, Math.min(0.22, frog.vy / 900));
+    ctx.rotate(tilt);
+
+    const wingFlap = Math.sin(time * 22) * 0.42;
+
+    // Crimson-tipped tail feathers
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-10, 2);
+    ctx.lineTo(-22, -4);
+    ctx.lineTo(-20, 4);
+    ctx.lineTo(-23, 9);
+    ctx.lineTo(-10, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#E11D48';
+    ctx.beginPath();
+    ctx.ellipse(-18, 6, 3.2, 1.8, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glossy black body
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.ellipse(-2, 2.5, 12, 8.2, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sunny yellow Yungas throat bib
+    ctx.fillStyle = '#FDE047';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(4.5, 0.5, 6.2, 5.8, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Toucan head
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.ellipse(3.2, -5.5, 7.6, 6.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Emerald eye ring & bright eye
+    ctx.fillStyle = '#10B981';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(5.5, -5.8, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(5.8, -5.8, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(5.2, -6.5, 0.65, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Iconic oversized vibrant orange-gold toucan beak (opens wider during beakSnap!)
+    const jawOpen = beakSnap > 0 ? 0.24 : 0;
+    ctx.save();
+    ctx.translate(9, -6);
+    ctx.rotate(-jawOpen);
+    ctx.fillStyle = '#F97316';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(0, -3.4);
+    ctx.quadraticCurveTo(14, -5.2, 19.5, 0.5);
+    ctx.lineTo(0, 1.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Golden ridge & crimson-black beak tip
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.moveTo(1, -2.6);
+    ctx.quadraticCurveTo(11, -3.9, 15.5, -0.8);
+    ctx.lineTo(1, -0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#DC2626';
+    ctx.beginPath();
+    ctx.arc(17.2, 0.2, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(9, -4.4);
+    ctx.rotate(jawOpen);
+    ctx.fillStyle = '#EA580C';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(16, 0.2);
+    ctx.quadraticCurveTo(9, 3.2, 0, 2.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Flapping wing with emerald-cyan sheen
+    ctx.save();
+    ctx.translate(-3, 0);
+    ctx.rotate(-0.2 + wingFlap);
+    ctx.fillStyle = '#1E293B';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-8, -14, -17, -6);
+    ctx.quadraticCurveTo(-12, 4, 0, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#34D399';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-4, -3);
+    ctx.lineTo(-13, -5);
+    ctx.stroke();
+    ctx.restore();
 
     ctx.restore();
     return;
@@ -4488,35 +4792,29 @@ function drawArthropodEnemy(
 
 function drawDimensionalPortal(ctx: CanvasRenderingContext2D, state: RenderState) {
   const portal = state.portal;
-  if (!portal || portal.radius <= 1) return;
+  if (!portal || portal.radius <= 3.5) return;
 
   const { x, y, radius, textureTarget, label } = portal;
-  const rx = radius * 0.72;
-  const ry = radius;
+  const rx = Math.max(4, radius * 0.72);
+  const ry = Math.max(5, radius);
   const isQueen = textureTarget === 'queen_mothership';
 
   ctx.save();
   ctx.translate(x, y);
 
-  // Outer energy shockwave ring
+  // Outer energy shockwave ring (strictly clamped positive radii)
+  const outerRx = Math.max(5, rx + 12 + Math.sin(state.time * 12) * 3);
+  const outerRy = Math.max(6, ry + 14 + Math.sin(state.time * 12) * 3);
   ctx.strokeStyle = isQueen ? 'rgba(244, 63, 94, 0.65)' : 'rgba(56, 189, 248, 0.65)';
   ctx.lineWidth = 5;
   ctx.beginPath();
-  ctx.ellipse(
-    0,
-    0,
-    Math.max(1, rx + 12 + Math.sin(state.time * 12) * 3),
-    Math.max(1, ry + 14 + Math.sin(state.time * 12) * 3),
-    0,
-    0,
-    Math.PI * 2
-  );
+  ctx.ellipse(0, 0, outerRx, outerRy, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   // Clipped portal window revealing the connected destination texture!
   ctx.save();
   ctx.beginPath();
-  ctx.ellipse(0, 0, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
   ctx.clip();
 
   if (isQueen) {
@@ -4531,8 +4829,8 @@ function drawDimensionalPortal(ctx: CanvasRenderingContext2D, state: RenderState
       ctx.ellipse(
         0,
         0,
-        Math.max(0.5, rx * (0.3 + ring * 0.16)),
-        Math.max(0.5, ry * (0.3 + ring * 0.16)),
+        Math.max(2, rx * (0.3 + ring * 0.16)),
+        Math.max(2, ry * (0.3 + ring * 0.16)),
         ring * 0.4,
         0,
         Math.PI * 1.6
@@ -4550,7 +4848,7 @@ function drawDimensionalPortal(ctx: CanvasRenderingContext2D, state: RenderState
     if (seamBg && seamBg.width > 0) {
       const drawH = ry * 2.2;
       const aspect = seamBg.width / Math.max(1, seamBg.height);
-      const drawW = drawH * aspect;
+      const drawW = Math.max(8, drawH * aspect);
       const pan = (state.time * 75) % Math.max(1, drawW);
       ctx.drawImage(seamBg.source, -rx - pan, -ry - 6, drawW, drawH);
       ctx.drawImage(seamBg.source, -rx - pan + drawW, -ry - 6, drawW, drawH);
@@ -4566,30 +4864,22 @@ function drawDimensionalPortal(ctx: CanvasRenderingContext2D, state: RenderState
   ctx.lineWidth = 2.6;
   for (let arc = 0; arc < 3; arc++) {
     ctx.beginPath();
-    ctx.arc(0, 0, Math.max(0.5, radius * (0.28 + arc * 0.22)), arc * 1.1, arc * 1.1 + Math.PI * 1.25);
+    ctx.arc(0, 0, Math.max(1.5, radius * (0.28 + arc * 0.22)), arc * 1.1, arc * 1.1 + Math.PI * 1.25);
     ctx.stroke();
   }
   ctx.restore();
 
-  // Solid anime cel-shaded portal rim
+  // Solid anime cel-shaded portal rim (strictly clamped positive inner radii)
   ctx.strokeStyle = isQueen ? '#F43F5E' : '#38BDF8';
   ctx.lineWidth = 4.5;
   ctx.beginPath();
-  ctx.ellipse(0, 0, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
   ctx.stroke();
   if (rx > 3.5 && ry > 3.5) {
     ctx.strokeStyle = '#FEF08A';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(
-      0,
-      0,
-      Math.max(0.5, rx - 3),
-      Math.max(0.5, ry - 3),
-      0,
-      -state.time * 3,
-      -state.time * 3 + Math.PI * 1.4
-    );
+    ctx.ellipse(0, 0, Math.max(1.5, rx - 3), Math.max(1.5, ry - 3), 0, -state.time * 3, -state.time * 3 + Math.PI * 1.4);
     ctx.stroke();
   }
 
@@ -4603,6 +4893,658 @@ function drawDimensionalPortal(ctx: CanvasRenderingContext2D, state: RenderState
   ctx.fillText(label, 0, -ry - 14);
 
   ctx.restore();
+}
+
+/**
+ * Renderizado simétrico de alta definición (estilo Terror + Anime + Xenomorfo)
+ * para los 5 Jefes Finales: Trilobites, Mariquita, Avispa, Mantis y Escorpión.
+ */
+function drawXenomorphFinalBoss(
+  ctx: CanvasRenderingContext2D,
+  boss: BossState,
+  time: number,
+  beatPulse: number,
+  isFlash: boolean
+) {
+  const phase2 = boss.phase === 2;
+  const xenoInk = '#070B12';
+  const pulse = Math.sin(time * 8 + beatPulse * 3);
+
+  const palettes: Record<
+    LevelNumber,
+    { chitin: string; chitinP2: string; armor: string; vein: string; glow: string; blade: string }
+  > = {
+    1: { chitin: '#0F172A', chitinP2: '#2E1065', armor: '#1E293B', vein: '#38BDF8', glow: '#A3E635', blade: '#94A3B8' },
+    2: { chitin: '#141419', chitinP2: '#450A0A', armor: '#991B1B', vein: '#BEF264', glow: '#BEF264', blade: '#FCA5A5' },
+    3: { chitin: '#0F111A', chitinP2: '#3B0764', armor: '#D97706', vein: '#F59E0B', glow: '#F43F5E', blade: '#FDE047' },
+    4: { chitin: '#090D16', chitinP2: '#4C0519', armor: '#164E63', vein: '#22D3EE', glow: '#FB7185', blade: '#E2E8F0' },
+    5: { chitin: '#110D10', chitinP2: '#450A0A', armor: '#7F1D1D', vein: '#FACC15', glow: '#F43F5E', blade: '#FDE047' },
+  };
+  const pal = palettes[boss.level];
+  const bodyCol = isFlash ? '#FFFFFF' : phase2 ? pal.chitinP2 : pal.chitin;
+  const trimCol = isFlash ? '#FFFFFF' : pal.vein;
+  const glowCol = isFlash ? '#FFFFFF' : phase2 ? '#F43F5E' : pal.glow;
+
+  // Symmetric Level 4 twin beam telegraph lanes
+  if (boss.windupTimer > 0 && boss.windupKind === 'beam' && boss.level === 4) {
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+    for (const side of [-1, 1]) {
+      ctx.fillRect(-520, side * 22 - 12, 500, 24);
+    }
+  }
+
+  // ---- 1. SYMMETRIC ARTICULATED XENOMORPH LEGS & APPENDAGES (mirrored top y<0 & bottom y>0) ----
+  const drawMirroredLimbs = (legCount: number, spanX: number, reachY: number, tipCol: string) => {
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < legCount; i++) {
+        const bx = -12 + i * spanX;
+        const step = Math.sin(time * 9 + i * 1.4) * 3.5;
+        ctx.strokeStyle = xenoInk;
+        ctx.lineWidth = 6.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(bx, side * 18);
+        ctx.lineTo(bx - 12, side * (reachY * 0.68 + step));
+        ctx.lineTo(bx - 26, side * (reachY + step * 0.6));
+        ctx.stroke();
+
+        ctx.strokeStyle = isFlash ? '#FFFFFF' : pal.armor;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+
+        ctx.fillStyle = isFlash ? '#FFFFFF' : tipCol;
+        ctx.beginPath();
+        ctx.arc(bx - 26, side * (reachY + step * 0.6), 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+
+  if (boss.level === 1) {
+    // TRILOBITES ABISAL: 4 pairs of symmetric swimming pleopods + long sweeping genal horn spines
+    drawMirroredLimbs(4, 15, 44, pal.vein);
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = isFlash ? '#FFFFFF' : pal.armor;
+      ctx.strokeStyle = xenoInk;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-22, side * 34);
+      ctx.quadraticCurveTo(28, side * 56, 78, side * 44);
+      ctx.quadraticCurveTo(38, side * 38, 12, side * 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (boss.level === 2) {
+    // MARIQUITA PARÁSITA: Symmetric veined horror hindwings opening cleanly top & bottom
+    const wingBeat = Math.sin(time * 24) * 0.14;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(6, side * 22);
+      ctx.scale(1, side);
+      ctx.rotate(-0.22 + wingBeat);
+      ctx.fillStyle = isFlash ? '#FFFFFF' : 'rgba(251, 113, 133, 0.34)';
+      ctx.strokeStyle = isFlash ? '#FFFFFF' : '#FB7185';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(42, -52, 74, -22);
+      ctx.quadraticCurveTo(54, 4, 0, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawMirroredLimbs(3, 18, 46, '#BEF264');
+  } else if (boss.level === 3) {
+    // AVISPA XENO-REINA: Symmetric quad razor wings + twin armored thrusters
+    for (const side of [-1, 1]) {
+      for (const wIdx of [0, 1]) {
+        const flap = Math.sin(time * 38 + wIdx * 1.2) * 0.18;
+        ctx.save();
+        ctx.translate(10 + wIdx * 14, side * 16);
+        ctx.scale(1, side);
+        ctx.rotate(-0.35 + wIdx * 0.25 + flap);
+        ctx.fillStyle = isFlash ? '#FFFFFF' : wIdx === 0 ? 'rgba(250, 204, 21, 0.36)' : 'rgba(244, 63, 94, 0.3)';
+        ctx.strokeStyle = isFlash ? '#FFFFFF' : '#FACC15';
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(34, -54 + wIdx * 10);
+        ctx.lineTo(54, -26 + wIdx * 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    drawMirroredLimbs(3, 16, 44, '#F59E0B');
+  } else if (boss.level === 4) {
+    // MANTIS ESPECTRAL: Twin symmetric spectral swept wings + TWO colossal mirrored crimson bone-scythe forelimbs!
+    for (const side of [-1, 1]) {
+      const flap = Math.sin(time * 26) * 0.12;
+      ctx.save();
+      ctx.translate(8, side * 18);
+      ctx.scale(1, side);
+      ctx.rotate(-0.2 + flap);
+      ctx.fillStyle = isFlash ? '#FFFFFF' : 'rgba(34, 211, 238, 0.26)';
+      ctx.strokeStyle = isFlash ? '#FFFFFF' : '#22D3EE';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(52, -46);
+      ctx.lineTo(68, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Symmetric serrated Mantis scythe forearm (mirrored top & bottom!)
+      ctx.save();
+      ctx.scale(1, side);
+      ctx.fillStyle = isFlash ? '#FFFFFF' : '#0F172A';
+      ctx.strokeStyle = isFlash ? '#FFFFFF' : '#22D3EE';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-36, 16);
+      ctx.lineTo(-68, 48 + pulse * 3);
+      ctx.lineTo(-102, 22);
+      ctx.lineTo(-76, 32);
+      ctx.lineTo(-48, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (!isFlash) {
+        ctx.fillStyle = '#F43F5E';
+        ctx.beginPath();
+        ctx.moveTo(-70, 44 + pulse * 3);
+        ctx.lineTo(-98, 24);
+        ctx.lineTo(-80, 32);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    drawMirroredLimbs(2, 22, 42, '#22D3EE');
+  } else {
+    // ESCORPIÓN EMPERADOR: 3 mirrored pairs of heavy arachnid legs + TWO colossal mirrored pincer claws + central arching segmented tail!
+    drawMirroredLimbs(3, 18, 50, '#FACC15');
+
+    // Centered segmented Xenomorph Scorpion Tail running down y=0 + Dual Prong Telson Stinger!
+    for (let t = 0; t < 4; t++) {
+      const tx = 58 + t * 14;
+      const tr = 15 - t * 2.2;
+      ctx.fillStyle = bodyCol;
+      ctx.strokeStyle = trimCol;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(tx, 0, tr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = glowCol;
+      ctx.strokeStyle = xenoInk;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(96, side * 4);
+      ctx.lineTo(122, side * 14);
+      ctx.lineTo(104, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Twin mirrored colossal serrated pincer claws protruding symmetrically on top & bottom!
+    for (const side of [-1, 1]) {
+      const clamp = Math.sin(time * 7.5) * 4;
+      ctx.save();
+      ctx.scale(1, side);
+      ctx.fillStyle = bodyCol;
+      ctx.strokeStyle = trimCol;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-34, 22);
+      ctx.quadraticCurveTo(-72, 54 - clamp, -106, 30 - clamp);
+      ctx.lineTo(-80, 22);
+      ctx.lineTo(-98, 12 + clamp * 0.5);
+      ctx.quadraticCurveTo(-68, 12, -38, 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // ---- 2. STRICTLY SYMMETRIC CENTRAL EXOSKELETON HULL (mirrored around y = 0!) ----
+  const traceSymmetricHull = () => {
+    ctx.beginPath();
+    if (boss.level === 1) {
+      // Trilobites: broad semicircular cephalon on left, 3-lobed ovoid thorax/pygidium on right
+      ctx.moveTo(-68, 0);
+      ctx.quadraticCurveTo(-56, -42, -8, -40);
+      ctx.lineTo(54, -30);
+      ctx.quadraticCurveTo(78, -16, 78, 0);
+      ctx.quadraticCurveTo(78, 16, 54, 30);
+      ctx.lineTo(-8, 40);
+      ctx.quadraticCurveTo(-56, 42, -68, 0);
+      ctx.closePath();
+    } else if (boss.level === 2) {
+      // Mariquita Parásita: wide rounded dome split down y=0
+      ctx.moveTo(-64, 0);
+      ctx.quadraticCurveTo(-48, -46, 12, -46);
+      ctx.quadraticCurveTo(64, -40, 68, 0);
+      ctx.quadraticCurveTo(64, 40, 12, 46);
+      ctx.quadraticCurveTo(-48, 46, -64, 0);
+      ctx.closePath();
+    } else if (boss.level === 3) {
+      // Avispa Xeno-Reina: elongated alien skull + pinched petiole waist + tapered striped abdomen
+      ctx.moveTo(-66, 0);
+      ctx.quadraticCurveTo(-48, -32, -16, -24);
+      ctx.lineTo(-4, -13);
+      ctx.quadraticCurveTo(32, -36, 76, -12);
+      ctx.lineTo(86, 0);
+      ctx.lineTo(76, 12);
+      ctx.quadraticCurveTo(32, 36, -4, 13);
+      ctx.lineTo(-16, 24);
+      ctx.quadraticCurveTo(-48, 32, -66, 0);
+      ctx.closePath();
+    } else if (boss.level === 4) {
+      // Mantis Espectral: sleek diamond biomechanical raptor fuselage
+      ctx.moveTo(-72, 0);
+      ctx.lineTo(-34, -34);
+      ctx.lineTo(28, -32);
+      ctx.lineTo(72, 0);
+      ctx.lineTo(28, 32);
+      ctx.lineTo(-34, 34);
+      ctx.closePath();
+    } else {
+      // Escorpión Emperador: hexagonal armored prosoma
+      ctx.moveTo(-64, 0);
+      ctx.lineTo(-36, -38);
+      ctx.lineTo(38, -36);
+      ctx.lineTo(64, 0);
+      ctx.lineTo(38, 36);
+      ctx.lineTo(-36, 38);
+      ctx.closePath();
+    }
+  };
+
+  ctx.fillStyle = bodyCol;
+  traceSymmetricHull();
+  ctx.fill();
+
+  if (!isFlash) {
+    ctx.save();
+    traceSymmetricHull();
+    ctx.clip();
+
+    // Central spine / rib sutures mirrored perfectly along y=0
+    if (boss.level === 1) {
+      for (let rx = -14; rx <= 54; rx += 16) {
+        ctx.strokeStyle = trimCol;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(rx, -42);
+        ctx.quadraticCurveTo(rx + 6, 0, rx, 42);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+      ctx.fillRect(-18, -9, 92, 18);
+    } else if (boss.level === 2) {
+      const slit = phase2 ? 7 : 3;
+      ctx.fillStyle = pal.armor;
+      ctx.fillRect(-14, -48, 86, 48 - slit);
+      ctx.fillRect(-14, slit, 86, 48 - slit);
+      // Neon-lime glowing parasite spine visible inside the symmetric elytra seam!
+      ctx.fillStyle = '#BEF264';
+      ctx.fillRect(-14, -slit, 84, slit * 2);
+      // 3 strictly mirrored pairs of ominous xenomorph eye-spots!
+      const spotPairs: [number, number, number][] = [
+        [8, 22, 9],
+        [34, 18, 10],
+        [48, 32, 7],
+      ];
+      for (const [sx, syAbs, sr] of spotPairs) {
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = xenoInk;
+          ctx.beginPath();
+          ctx.arc(sx, side * syAbs, sr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = glowCol;
+          ctx.beginPath();
+          ctx.ellipse(sx, side * syAbs, sr * 0.45, sr * 0.26, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (boss.level === 3) {
+      // Crisp symmetric black & warning-gold wasp abdomen bands
+      ctx.fillStyle = pal.armor;
+      for (const bx of [14, 34, 54]) {
+        ctx.fillRect(bx, -36, 9, 72);
+      }
+      ctx.strokeStyle = glowCol;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-62, 0);
+      ctx.lineTo(82, 0);
+      ctx.stroke();
+    } else if (boss.level === 4) {
+      // Carbon geometric stealth chevrons mirrored around y=0
+      ctx.strokeStyle = trimCol;
+      ctx.lineWidth = 2.2;
+      for (const cx of [-20, 4, 28]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + 18, -32);
+        ctx.lineTo(cx, 0);
+        ctx.lineTo(cx + 18, 32);
+        ctx.stroke();
+      }
+    } else {
+      // Escorpión molten reactor plates mirrored along y=0
+      ctx.fillStyle = pal.armor;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(-26, side * 12);
+        ctx.lineTo(30, side * 10);
+        ctx.lineTo(42, side * 32);
+        ctx.lineTo(-22, side * 32);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = glowCol;
+      ctx.beginPath();
+      ctx.ellipse(6, 0, 16 + beatPulse * 3, 9 + beatPulse * 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = isFlash ? '#FFFFFF' : trimCol;
+  ctx.lineWidth = 3.2;
+  traceSymmetricHull();
+  ctx.stroke();
+
+  // ---- 3. SYMMETRIC XENOMORPH PHARYNGEAL MANDIBLES & COMPOUND VISOR EYES ----
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = isFlash ? '#FFFFFF' : pal.blade;
+    ctx.strokeStyle = xenoInk;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-54, side * 10);
+    ctx.lineTo(-86, side * 24);
+    ctx.lineTo(-68, side * 7);
+    ctx.lineTo(-76, side * 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Symmetric Level 3 center venomous stinger lance on nose y=0
+  if (boss.level === 3) {
+    ctx.fillStyle = glowCol;
+    ctx.strokeStyle = xenoInk;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-62, -5);
+    ctx.lineTo(-102, 0);
+    ctx.lineTo(-62, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Strictly symmetric mirrored Anime + Horror eyes around y=0!
+  if (!isFlash) {
+    const eyeRows = boss.level === 4 ? [0, -16, 16] : [-15, 15];
+    for (const ey of eyeRows) {
+      const erx = ey === 0 ? 11 : 9.5;
+      const ery = ey === 0 ? 7.5 : 6.2;
+      ctx.fillStyle = glowCol;
+      ctx.strokeStyle = xenoInk;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(-34, ey, erx, ery, ey === 0 ? 0 : Math.sign(ey) * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Anime vertical slit pupil + crisp white specular dot
+      ctx.fillStyle = xenoInk;
+      ctx.beginPath();
+      ctx.ellipse(-36, ey, erx * 0.22, ery * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-32, ey - 1.8, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/**
+ * Jefe Supremo de la Colmena Xenomorfa: LA REINA NODRIZA.
+ * Silueta matriarcal coronada, 4 alas iridiscentes, abdomen ovipositor pulsante y ojos múltiples.
+ */
+function drawQueenMothershipBoss(
+  ctx: CanvasRenderingContext2D,
+  boss: BossState,
+  time: number,
+  beatPulse: number,
+  isFlash: boolean
+) {
+  const phase2 = boss.phase === 2;
+  const xenoInk = '#070B12';
+  const chitin = isFlash ? '#FFFFFF' : phase2 ? '#4C0519' : '#180614';
+  const armor = isFlash ? '#FFFFFF' : phase2 ? '#9F1239' : '#6B0F2B';
+  const gold = isFlash ? '#FFFFFF' : '#FACC15';
+  const glow = isFlash ? '#FFFFFF' : phase2 ? '#F43F5E' : '#FB7185';
+  const pulse = 1 + Math.sin(time * (phase2 ? 12 : 7) + beatPulse * 2.5) * 0.06;
+
+  // Ovipositor swell telegraph during egg/fan attacks
+  if (
+    boss.windupTimer > 0 &&
+    (boss.windupKind === 'bounce_orb' || boss.windupKind === 'anvil' || boss.windupKind === 'fan') &&
+    !isFlash
+  ) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(62, 0, Math.max(12, 34 + Math.sin(time * 24) * 5), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 1. Quad Iridescent Veined Queen Wings (mirrored top/bottom)
+  const wingSpeed = phase2 ? 28 : 19;
+  const wingBeat = Math.sin(time * wingSpeed) * 0.16;
+  for (const side of [-1, 1]) {
+    for (const wIdx of [0, 1]) {
+      ctx.save();
+      ctx.translate(4 + wIdx * 18, side * (22 + wIdx * 6));
+      ctx.scale(1, side);
+      ctx.rotate(-0.34 - wIdx * 0.24 + wingBeat * (wIdx === 0 ? 1 : -0.85));
+      ctx.fillStyle = isFlash
+        ? '#FFFFFF'
+        : wIdx === 0
+        ? 'rgba(225, 29, 72, 0.36)'
+        : 'rgba(250, 204, 21, 0.26)';
+      ctx.strokeStyle = isFlash ? '#FFFFFF' : wIdx === 0 ? '#F43F5E' : '#FACC15';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(44 - wIdx * 8, -76 + wIdx * 12, 86 - wIdx * 16, -34 + wIdx * 8);
+      ctx.quadraticCurveTo(56, 6, 0, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Wing veins
+      ctx.strokeStyle = isFlash ? '#FFFFFF' : 'rgba(254, 240, 138, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(4, -2);
+      ctx.quadraticCurveTo(38, -42, 72 - wIdx * 14, -26 + wIdx * 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 2. Segmented Pulsing Ovipositor Abdomen extending rightwards (+X)
+  const segs: Array<{ x: number; rx: number; ry: number }> = [
+    { x: 38, rx: 22, ry: 26 },
+    { x: 64, rx: 24, ry: 23 },
+    { x: 90, rx: 20, ry: 18 },
+    { x: 112, rx: 14, ry: 12 },
+  ];
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const s = segs[i];
+    const rx = Math.max(2, s.rx * pulse);
+    const ry = Math.max(2, s.ry * pulse);
+    ctx.fillStyle = i % 2 === 0 ? chitin : armor;
+    ctx.strokeStyle = xenoInk;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.ellipse(s.x, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing royal-jelly sac core
+    if (!isFlash) {
+      ctx.fillStyle = phase2 ? '#E879F9' : '#FACC15';
+      ctx.beginPath();
+      ctx.ellipse(s.x, 0, Math.max(1.5, rx * 0.42), Math.max(1.5, ry * 0.36), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 3. Articulated Scythes & 3 pairs of Xenomorph Queen Limbs
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const bx = -8 + i * 16;
+      const step = Math.sin(time * 8 + i * 1.5) * 4;
+      ctx.strokeStyle = xenoInk;
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx, side * 20);
+      ctx.lineTo(bx - 16, side * (46 + step));
+      ctx.lineTo(bx - 34, side * (58 + step * 0.7));
+      ctx.stroke();
+
+      ctx.strokeStyle = armor;
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+
+      ctx.fillStyle = gold;
+      ctx.beginPath();
+      ctx.arc(bx - 34, side * (58 + step * 0.7), 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Twin Royal Sickle Arms projecting forward
+    ctx.fillStyle = armor;
+    ctx.strokeStyle = xenoInk;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-24, side * 24);
+    ctx.quadraticCurveTo(-56, side * 44, -76, side * 18);
+    ctx.quadraticCurveTo(-50, side * 28, -28, side * 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // 4. Crowned Matriarch Thorax & Crest Head
+  ctx.fillStyle = chitin;
+  ctx.strokeStyle = xenoInk;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 38, 34, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Elongated ridged Queen crest head facing left (-X)
+  ctx.fillStyle = armor;
+  ctx.strokeStyle = xenoInk;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-14, -28);
+  ctx.quadraticCurveTo(-48, -32, -64, 0);
+  ctx.quadraticCurveTo(-48, 32, -14, 28);
+  ctx.quadraticCurveTo(16, 22, 22, 0);
+  ctx.quadraticCurveTo(16, -22, -14, -28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 5-Spire Imperial Queen Crown Crest
+  ctx.fillStyle = gold;
+  ctx.strokeStyle = xenoInk;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-18, -22);
+  ctx.lineTo(-28, -48);
+  ctx.lineTo(-10, -30);
+  ctx.lineTo(-4, -56);
+  ctx.lineTo(6, -30);
+  ctx.lineTo(18, -48);
+  ctx.lineTo(14, -20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Ruby-cyan crown core jewel
+  if (!isFlash) {
+    ctx.fillStyle = phase2 ? '#22D3EE' : '#F43F5E';
+    ctx.beginPath();
+    ctx.arc(-3, -34, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Articulated double-jaw mandibles (flare open during telegraphs)
+  const jawOpen = boss.windupTimer > 0 ? 11 : 4;
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = gold;
+    ctx.strokeStyle = xenoInk;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-54, side * (6 + jawOpen * 0.4));
+    ctx.lineTo(-74, side * (12 + jawOpen));
+    ctx.lineTo(-60, side * (18 + jawOpen * 0.5));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // 5. Clustered Matriarch Eyes (3 pairs matching portal silhouette)
+  if (!isFlash) {
+    const eyeFlare = boss.windupTimer > 0 ? '#FEF08A' : glow;
+    const eyeRows: Array<{ y: number; rx: number; ry: number; x: number }> = [
+      { x: -38, y: -13, rx: 8.5, ry: 5.5 },
+      { x: -38, y: 13, rx: 8.5, ry: 5.5 },
+      { x: -46, y: -5, rx: 6.0, ry: 4.0 },
+      { x: -46, y: 5, rx: 6.0, ry: 4.0 },
+      { x: -28, y: -20, rx: 5.2, ry: 3.4 },
+      { x: -28, y: 20, rx: 5.2, ry: 3.4 },
+    ];
+    for (const eye of eyeRows) {
+      ctx.fillStyle = eyeFlare;
+      ctx.strokeStyle = xenoInk;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(eye.x, eye.y, eye.rx, eye.ry, Math.sign(eye.y) * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = xenoInk;
+      ctx.beginPath();
+      ctx.ellipse(eye.x - 1.5, eye.y, Math.max(1, eye.rx * 0.24), Math.max(1, eye.ry * 0.7), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 }
 
 function drawBoss(ctx: CanvasRenderingContext2D, state: RenderState) {
@@ -4627,7 +5569,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, state: RenderState) {
 
   ctx.save();
   ctx.translate(boss.x, boss.y);
-  const visualScale = (boss.isMiniBoss ? 0.84 : 1.06) * (1 + beatPulse * 0.035);
+  const visualScale = (boss.isQueenBoss ? 1.2 : boss.isMiniBoss ? 0.84 : 1.06) * (1 + beatPulse * 0.035);
   ctx.scale(visualScale, visualScale);
 
   if (boss.dyingTimer > 0) {
@@ -4698,30 +5640,32 @@ function drawBoss(ctx: CanvasRenderingContext2D, state: RenderState) {
     ctx.stroke();
   }
 
-  // Horror + Anime + Xenomorph Bio-Mechanical Arthropod Boss Hulls (for !boss.isMiniBoss Levels 1..5)
+  // Delegate Queen Mothership and final bosses (!boss.isMiniBoss)
+  if (boss.isQueenBoss) {
+    drawQueenMothershipBoss(ctx, boss, time, beatPulse, isFlash);
+    ctx.restore();
+    return;
+  }
+
+  if (!boss.isMiniBoss) {
+    drawXenomorphFinalBoss(ctx, boss, time, beatPulse, isFlash);
+    ctx.restore();
+    return;
+  }
+
+  // Mini-Bosses retain distinctive sector silhouettes
   const levelPalettes: Record<
     LevelNumber,
     { body: string; bodyP2: string; trim: string; eye: string; crown: string }
-  > = boss.isMiniBoss
-    ? {
-        1: { body: '#1E293B', bodyP2: '#4C1D95', trim: '#E11D48', eye: '#4ADE80', crown: '#FACC15' },
-        2: { body: '#0F766E', bodyP2: '#9A3412', trim: '#FB7185', eye: '#FACC15', crown: '#FDE047' },
-        3: { body: '#1E1B4B', bodyP2: '#7F1D1D', trim: '#FACC15', eye: '#E879F9', crown: '#FACC15' },
-        4: { body: '#18181B', bodyP2: '#881337', trim: '#22D3EE', eye: '#22D3EE', crown: '#FDE047' },
-        5: { body: '#292524', bodyP2: '#7F1D1D', trim: '#DC2626', eye: '#F43F5E', crown: '#FACC15' },
-      }
-    : {
-        1: { body: '#0F172A', bodyP2: '#3B0764', trim: '#F43F5E', eye: '#A3E635', crown: '#38BDF8' },
-        2: { body: '#18181B', bodyP2: '#7F1D1D', trim: '#DC2626', eye: '#BEF264', crown: '#FB7185' },
-        3: { body: '#111827', bodyP2: '#581C87', trim: '#F59E0B', eye: '#F43F5E', crown: '#FDE047' },
-        4: { body: '#090D16', bodyP2: '#881337', trim: '#22D3EE', eye: '#FB7185', crown: '#E879F9' },
-        5: { body: '#0B090C', bodyP2: '#7F1D1D', trim: '#E11D48', eye: '#FACC15', crown: '#FACC15' },
-      };
+  > = {
+    1: { body: '#1E293B', bodyP2: '#4C1D95', trim: '#E11D48', eye: '#4ADE80', crown: '#FACC15' },
+    2: { body: '#0F766E', bodyP2: '#9A3412', trim: '#FB7185', eye: '#FACC15', crown: '#FDE047' },
+    3: { body: '#1E1B4B', bodyP2: '#7F1D1D', trim: '#FACC15', eye: '#E879F9', crown: '#FACC15' },
+    4: { body: '#18181B', bodyP2: '#881337', trim: '#22D3EE', eye: '#22D3EE', crown: '#FDE047' },
+    5: { body: '#292524', bodyP2: '#7F1D1D', trim: '#DC2626', eye: '#F43F5E', crown: '#FACC15' },
+  };
   const pal = levelPalettes[boss.level];
-
-  if (boss.isMiniBoss || boss.level >= 3) {
-    drawLevelSpecificWings(ctx, boss.level, 114, 28, time, 0.4, isFlash, true);
-  }
+  drawLevelSpecificWings(ctx, boss.level, 114, 28, time, 0.4, isFlash, true);
 
   // Level 5 Escorpión Emperador: Massive arching Xenomorph Scorpion Tail & Dripping Venom Telson overhead!
   if (!boss.isMiniBoss && boss.level === 5) {
@@ -5266,7 +6210,7 @@ export function renderGameFrame(ctx: CanvasRenderingContext2D, state: RenderStat
       ctx.strokeStyle = '#FEF08A';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(-10, 0, b.radius - 5, -Math.PI * 0.38, Math.PI * 0.38);
+      ctx.arc(-10, 0, Math.max(1, b.radius - 5), -Math.PI * 0.38, Math.PI * 0.38);
       ctx.stroke();
 
       // Razor white teeth along the crescent arc
@@ -5447,7 +6391,7 @@ export function renderGameFrame(ctx: CanvasRenderingContext2D, state: RenderStat
       ctx.strokeStyle = b.color === '#FACC15' ? '#FB7185' : '#DCFCE7';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.arc(-8, 0, b.radius - 4, -Math.PI * 0.3, Math.PI * 0.3);
+      ctx.arc(-8, 0, Math.max(1, b.radius - 4), -Math.PI * 0.3, Math.PI * 0.3);
       ctx.stroke();
     } else if (b.kind === 'acid') {
       // Dive-bomb Nepenthes pitcher flask tilted along gravity fall arc
@@ -5531,7 +6475,7 @@ export function renderGameFrame(ctx: CanvasRenderingContext2D, state: RenderStat
       ctx.strokeStyle = '#FEF9C3';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(-4, 0, b.radius - 2, -Math.PI * 0.32, Math.PI * 0.32);
+      ctx.arc(-4, 0, Math.max(1, b.radius - 2), -Math.PI * 0.32, Math.PI * 0.32);
       ctx.stroke();
     } else if (b.kind === 'mortar') {
       // Cephalotus heavy spiked fragmentation mortar
@@ -5637,6 +6581,27 @@ export function renderGameFrame(ctx: CanvasRenderingContext2D, state: RenderStat
       ctx.beginPath();
       ctx.arc(2, -1.5, b.radius * 0.35, 0, Math.PI * 2);
       ctx.fill();
+    } else if (b.kind === 'tucan_feather') {
+      // Tucán Tucumano golden-emerald aerodynamic piercing feather dart
+      ctx.rotate(angle);
+      ctx.fillStyle = b.color || '#F59E0B';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.quadraticCurveTo(2, 5.5, -11, 2.5);
+      ctx.lineTo(-7, 0);
+      ctx.lineTo(-11, -2.5);
+      ctx.quadraticCurveTo(2, -5.5, 14, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = b.glowColor || '#4ADE80';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, 0);
+      ctx.lineTo(10, 0);
+      ctx.stroke();
     } else {
       // Dionaea Thorn Dart rotated along ballistic flight tangent!
       ctx.rotate(angle);
@@ -5792,13 +6757,16 @@ export function renderGameFrame(ctx: CanvasRenderingContext2D, state: RenderStat
   // Dimensional Portal (Boss Clear -> Next Level / Reina Nodriza Teaser, or Level Entry)
   drawDimensionalPortal(ctx, state);
 
-  // Pet Special Effects: Palito Love Wave, Batricio Poisonous Female Frogs Rain, Carpincho Infernales Cavalry, Sicario Mafia Squad
+  // Pet Special Effects: Palito Love Wave, Batricio Poisonous Female Frogs Rain, Carpincho Infernales Cavalry, Sicario Mafia Squad, Tucán Storm
+  drawTucanStormVfx(ctx, state);
   drawPalitoLoveWave(ctx, state);
   drawPoisonFrogsRain(ctx, state);
   drawInfernalesRiders(ctx, state);
   drawMafiaGatunaSquad(ctx, state);
-  drawPetCompanion(ctx, state);
-  drawHeroBiplane(ctx, state);
+  if (!state.hidePlayerForPortal) {
+    drawPetCompanion(ctx, state);
+    drawHeroBiplane(ctx, state);
+  }
 
   // Multi-Layered Pooled Combat Particles (culled off-screen, shared lineCap, trig-free sparks)
   ctx.lineCap = 'round';

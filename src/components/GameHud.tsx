@@ -86,6 +86,14 @@ const PET_HUD_THEME: Record<
     chargeBg: 'bg-orange-400/30',
     allyBarBg: 'bg-orange-400/25',
   },
+  tucan: {
+    shortLabel: 'Yungas',
+    desktopLabel: 'Tormenta Yungas',
+    readyClass: 'bg-amber-400 text-slate-950 hover:bg-amber-300',
+    activeClass: 'bg-emerald-400/95 text-slate-950 border-emerald-200 cursor-default',
+    chargeBg: 'bg-amber-400/35',
+    allyBarBg: 'bg-amber-400/25',
+  },
 };
 
 export const GameHud = memo(function GameHud({
@@ -347,7 +355,9 @@ export const GameHud = memo(function GameHud({
                     ·
                   </span>
                   <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-400 whitespace-nowrap">
-                    {hud.bossActive
+                    {hud.isQueenBoss || hud.queenArenaActive
+                      ? 'FINAL · REINA NODRIZA'
+                      : hud.bossActive
                       ? hud.isMiniBoss
                         ? `NV.${hud.levelIndex}/5 · MINI`
                         : `NV.${hud.levelIndex}/5 · JEFE`
@@ -431,7 +441,7 @@ export const GameHud = memo(function GameHud({
                   style={{ borderColor: rankStyle.accentColor }}
                 >
                   <div
-                    className="w-5 h-5 sm:w-6 sm:h-6 -skew-x-[10deg] rounded border border-[#090D16] flex items-center justify-center font-display font-black text-[11px] sm:text-xs"
+                    className="min-w-6 h-5 sm:min-w-7 sm:h-6 px-1 -skew-x-[10deg] rounded border border-[#090D16] flex items-center justify-center font-display font-black text-[10px] sm:text-[11px] whitespace-nowrap"
                     style={{ backgroundColor: rankStyle.secondaryColor, color: rankStyle.accentColor }}
                   >
                     <span className="skew-x-[10deg]">{hud.comboRank}</span>
@@ -471,10 +481,22 @@ export const GameHud = memo(function GameHud({
         {(hud.bossActive || hud.banner || hud.invasionAlertLabel) && (
           <div className="self-center w-full max-w-xs sm:max-w-sm px-1 pointer-events-none flex flex-col items-center gap-1">
             {hud.bossActive && (
-              <div className="w-full px-2.5 py-1 rounded-lg bg-[#0B1422]/88 border border-[#090D16] shadow-[0_2px_0_#090D16]">
+              <div
+                className={`w-full px-2.5 py-1 rounded-lg bg-[#0B1422]/88 border shadow-[0_2px_0_#090D16] ${
+                  hud.isQueenBoss ? 'border-amber-400/70' : 'border-[#090D16]'
+                }`}
+              >
                 <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-bold mb-0.5 sm:mb-1 gap-2">
-                  <span className={`truncate ${hud.isMiniBoss ? 'text-amber-400 tracking-wide' : 'text-rose-400 tracking-wide'}`}>
-                    {hud.isMiniBoss ? 'MINI-JEFE · ' : ''}
+                  <span
+                    className={`truncate tracking-wide ${
+                      hud.isQueenBoss
+                        ? 'text-amber-300'
+                        : hud.isMiniBoss
+                        ? 'text-amber-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {hud.isQueenBoss ? '👑 ' : hud.isMiniBoss ? 'MINI-JEFE · ' : ''}
                     {hud.bossName} {hud.bossPhase === 2 ? '· FASE 2' : ''}
                   </span>
                   <span className="tabular-nums text-slate-200 shrink-0">
@@ -483,7 +505,13 @@ export const GameHud = memo(function GameHud({
                 </div>
                 <div className="h-1.5 sm:h-2 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-700">
                   <div
-                    className={`h-full w-full origin-left ${hud.isMiniBoss ? 'bg-amber-500' : 'bg-rose-500'}`}
+                    className={`h-full w-full origin-left ${
+                      hud.isQueenBoss
+                        ? 'bg-gradient-to-r from-rose-600 via-rose-400 to-amber-400'
+                        : hud.isMiniBoss
+                        ? 'bg-amber-500'
+                        : 'bg-rose-500'
+                    }`}
                     style={{
                       transform: `scaleX(${Math.max(0, Math.min(1, hud.bossHp / Math.max(1, hud.bossMaxHp)))})`,
                     }}
@@ -518,14 +546,14 @@ export const GameHud = memo(function GameHud({
         )}
       </div>
 
-      {/* Compact Anime Combo Milestone Cut-In Overlay (bottom-left safe-area perimeter) */}
+      {/* Compact Anime Combo Milestone Cut-In Overlay (elevated clear of bottom-left store bar on PC & touch) */}
       {hud.comboMilestone && (
         <div
           key={`${hud.comboMilestone.threshold}-${hud.comboMilestone.rank}`}
           data-testid="combo-milestone-overlay"
           role="status"
           aria-live="polite"
-          className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] sm:bottom-5 sm:left-5 max-w-[calc(100%-1.5rem)] pointer-events-none z-25"
+          className="absolute bottom-[max(3.5rem,calc(env(safe-area-inset-bottom)+3rem))] left-[max(0.75rem,env(safe-area-inset-left))] sm:bottom-14 sm:left-4 max-w-[calc(100%-1.5rem)] pointer-events-none z-30"
         >
           <div
             className="animate-anime-cutin relative overflow-hidden flex items-center gap-2 sm:gap-2.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border-2 border-[#090D16] shadow-[0_4px_0_#090D16]"
@@ -546,14 +574,14 @@ export const GameHud = memo(function GameHud({
             </svg>
 
             <div
-              className="relative z-10 w-8 h-8 sm:w-10 sm:h-10 rounded-md border border-[#090D16] flex flex-col items-center justify-center shrink-0"
+              className="relative z-10 min-w-10 sm:min-w-12 h-8 sm:h-10 px-1.5 rounded-md border border-[#090D16] flex flex-col items-center justify-center shrink-0"
               style={{ backgroundColor: hud.comboMilestone.secondaryColor }}
             >
               <span className="text-[7px] sm:text-[8px] font-bold uppercase tracking-widest text-slate-200 leading-none">
                 Rango
               </span>
               <span
-                className="text-lg sm:text-xl font-display font-black leading-none anime-stroke"
+                className="text-sm sm:text-base font-display font-black leading-none anime-stroke whitespace-nowrap"
                 style={{ color: hud.comboMilestone.accentColor }}
               >
                 {hud.comboMilestone.rank}
@@ -581,11 +609,11 @@ export const GameHud = memo(function GameHud({
         </div>
       )}
 
-      {/* Bottom-Left Subtle Touch Drag Hint (only on touch devices when no milestone cut-in is visible) */}
+      {/* Bottom-Left Subtle Touch Drag Hint (elevated clear of bottom-left navigation links) */}
       {showTouchThumbDock && !hud.comboMilestone && (
         <div
           aria-hidden="true"
-          className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] pointer-events-none px-2 py-1 rounded-md bg-[#0B1422]/60 border border-slate-700/50 text-[10px] font-semibold tracking-wide text-slate-300/85"
+          className="absolute bottom-[max(3.5rem,calc(env(safe-area-inset-bottom)+3rem))] left-[max(0.75rem,env(safe-area-inset-left))] pointer-events-none px-2 py-1 rounded-md bg-[#0B1422]/60 border border-slate-700/50 text-[10px] font-semibold tracking-wide text-slate-300/85"
         >
           ◀ Mover ▶
         </div>

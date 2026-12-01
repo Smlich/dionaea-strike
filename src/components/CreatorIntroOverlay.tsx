@@ -21,9 +21,10 @@ interface CreatorIntroOverlayProps {
 function resolveIntroUrl(basePath: string | undefined, path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   const relative = path.replace(/^\/+/, '');
-  const trimmed = basePath ? basePath.replace(/\/+$/, '') : '';
-  if (!trimmed || trimmed === '/' || trimmed === '.') return `./${relative}`;
-  return `${trimmed}/${relative}`;
+  const trimmed = basePath ? basePath.trim() : '';
+  if (trimmed === '/') return `/${relative}`;
+  if (!trimmed || trimmed === '.') return `./${relative}`;
+  return `${trimmed.replace(/\/+$/, '')}/${relative}`;
 }
 
 function prefersReducedMotion(): boolean {

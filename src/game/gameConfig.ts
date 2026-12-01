@@ -3,6 +3,7 @@ import {
   syncLiveHighScore,
 } from './highScoreStore';
 import type {
+  BossConfig,
   EnemyArchetypeId,
   GameConfig,
   LandscapeId,
@@ -31,7 +32,7 @@ export const ALL_SPECIES_IDS: SpeciesId[] = [
 ];
 
 export const STARTER_PETS: PetId[] = ['batricio'];
-export const ALL_PET_IDS: PetId[] = ['batricio', 'roy', 'sicario', 'palito', 'carpincho'];
+export const ALL_PET_IDS: PetId[] = ['batricio', 'roy', 'sicario', 'palito', 'carpincho', 'tucan'];
 
 export const PET_CATALOG: PetCatalogItem[] = [
   {
@@ -90,17 +91,32 @@ export const PET_CATALOG: PetCatalogItem[] = [
     accentColor: '#F97316',
   },
   {
-    id: 'locked_lv5',
-    name: 'Mascota Nv.5',
-    subtitle: 'Próximamente',
-    closeRangeLabel: 'Poder legendario',
-    specialName: 'Poder secreto',
-    specialDesc: 'Disponible en futuras actualizaciones al vencer al Jefe Final.',
+    id: 'tucan',
+    name: 'Tucán Tucumano',
+    subtitle: 'Soberano de las Yungas · Campeón Final',
+    closeRangeLabel: 'Picotazo sónico',
+    specialName: 'Tormenta de las Yungas',
+    specialDesc:
+      'Dispara plumas perforantes, parte balas de cerca con su picotazo sónico y desata una tormenta de plumas de las Yungas.',
     unlockLevel: 5,
-    implemented: false,
-    accentColor: '#64748B',
+    implemented: true,
+    accentColor: '#F59E0B',
   },
 ];
+
+export const QUEEN_BOSS_CONFIG: BossConfig = {
+  level: 5,
+  name: 'LA REINA NODRIZA',
+  subtitle: 'Jefe Supremo · Colmena Xenomorfa',
+  mechanicHint:
+    'Enjambre real, huevos ácidos rebotantes, rayos cruzados, pozo gravitatorio y ráfaga de la Colmena',
+  landscape: 'humahuaca_andes',
+  maxHp: 11500,
+  speed: 224,
+  scoreBonus: 10000,
+  fireInterval: 0.78,
+  unlocksPet: 'tucan',
+};
 
 /**
  * CONFIGURACIÓN MAESTRA DEL JUEGO (Editable desde el modo Administrador)
@@ -898,6 +914,7 @@ function migratePetId(raw: unknown): PetId | null {
   if (raw === 'sicario') return 'sicario';
   if (raw === 'palito') return 'palito';
   if (raw === 'carpincho') return 'carpincho';
+  if (raw === 'tucan') return 'tucan';
   return null;
 }
 

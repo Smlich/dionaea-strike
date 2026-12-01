@@ -49,7 +49,7 @@ export function getLevelRhythmProfile(levelIndex: LevelNumber): LevelRhythmProfi
 }
 
 export function getMusicTrackForState(status: GameStatus, levelIndex: LevelNumber): string | null {
-  if (status === 'title') {
+  if (status === 'title' || status === 'level_clear') {
     return MENU_MUSIC_SRC;
   }
   if (status !== 'playing' && status !== 'paused') {
@@ -138,7 +138,7 @@ function loadSavedAudioPrefs(): { musicVolume: number; sfxVolume: number } {
 }
 
 function trackIdForState(status: GameStatus, levelIndex: LevelNumber): string {
-  return status === 'title' ? 'menu' : `level-${levelIndex}`;
+  return status === 'title' || status === 'level_clear' ? 'menu' : `level-${levelIndex}`;
 }
 
 class AnimeSoundEngine {
@@ -158,8 +158,13 @@ class AnimeSoundEngine {
   }
 
   public setAssetBasePath(basePath?: string) {
-    const trimmed = basePath ? basePath.replace(/\/+$/, '') : '';
-    const nextBase = !trimmed || trimmed === '/' || trimmed === '.' ? '' : trimmed;
+    const trimmed = basePath ? basePath.trim() : '';
+    let nextBase = '';
+    if (trimmed === '/') {
+      nextBase = '/';
+    } else if (trimmed && trimmed !== '.') {
+      nextBase = trimmed.replace(/\/+$/, '');
+    }
     if (nextBase !== this.assetBasePath) {
       this.assetBasePath = nextBase;
     }
@@ -169,6 +174,7 @@ class AnimeSoundEngine {
     if (/^https?:\/\//i.test(trackPath)) return trackPath;
     const relative = trackPath.replace(/^\/+/, '');
     if (!this.assetBasePath) return `./${relative}`;
+    if (this.assetBasePath === '/') return `/${relative}`;
     return `${this.assetBasePath}/${relative}`;
   }
 
@@ -203,7 +209,7 @@ class AnimeSoundEngine {
   }
 
   private getMusicGainScale(status: GameStatus): number {
-    return status === 'title' ? 0.54 : 0.68;
+    return status === 'title' || status === 'level_clear' ? 0.54 : 0.68;
   }
 
   public getMusicVolume(): number {
@@ -259,6 +265,7 @@ class AnimeSoundEngine {
   }
 
   public syncMusic(status: GameStatus, levelIndex: LevelNumber) {
+    const prevStatus = this.currentStatus;
     this.currentLevel = levelIndex;
     this.currentStatus = status;
 
@@ -273,12 +280,15 @@ class AnimeSoundEngine {
       return;
     }
 
-    const startOffsetSec = status === 'title' ? 0 : getLevelRhythmProfile(levelIndex).startOffsetSec;
+    const isMenuMusicState = status === 'title' || status === 'level_clear';
+    const isLevelClearFadeIn = status === 'level_clear' && prevStatus !== 'level_clear';
+    const startOffsetSec = isMenuMusicState ? 0 : getLevelRhythmProfile(levelIndex).startOffsetSec;
     this.manager.playMusicLoop(trackIdForState(status, levelIndex), this.resolveTrackUrl(nextSrc), {
       gainScale: this.getMusicGainScale(status),
-      playbackRate: status === 'title' ? 1.0 : undefined,
-      restart: false,
+      playbackRate: isMenuMusicState ? 1.0 : undefined,
+      restart: isLevelClearFadeIn,
       startOffsetSec,
+      fadeInSec: isLevelClearFadeIn ? 1.4 : undefined,
     });
   }
 
@@ -735,6 +745,34 @@ class AnimeSoundEngine {
     }
   }
 
+  public playTucanPeck() {
+    this.playTone(920, 420, 0.075, 'triangle', 0.095, 0);
+    this.playTone(1380, 760, 0.065, 'square', 0.06, 0.015);
+    this.manager.playNoiseBurst({
+      duration: 0.045,
+      gainPeak: 0.065,
+      filterType: 'bandpass',
+      filterFreqStart: 2200,
+      filterFreqEnd: 950,
+    });
+  }
+
+  public playTucanStorm() {
+    const arpeggio = [440, 587.33, 739.99, 880, 1174.66, 1479.98];
+    arpeggio.forEach((freq, idx) => {
+      this.playTone(freq, freq * 1.06, 0.24, 'triangle', 0.085, idx * 0.045);
+      this.playTone(freq * 0.5, freq * 0.52, 0.28, 'sine', 0.055, idx * 0.045);
+    });
+    this.manager.playNoiseBurst({
+      duration: 0.32,
+      gainPeak: 0.08,
+      filterType: 'bandpass',
+      filterFreqStart: 900,
+      filterFreqEnd: 2800,
+      filterQ: 1.4,
+    });
+  }
+
   public playVictory() {
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((n, idx) => {
@@ -811,6 +849,17 @@ class AnimeSoundEngine {
     });
     this.playTone(392.0, 587.33, 0.18, 'triangle', 0.065, 0.08);
     this.playTone(587.33, 880.0, 0.26, 'sine', 0.075, 0.24);
+  }
+
+  /**
+   * Puente musical armónico suave entre el tema anime de victoria del Jefe
+   * y la música del menú entre niveles.
+   */
+  public playMenuTransitionBridge() {
+    const bridgeNotes = [783.99, 987.77, 1174.66, 1567.98];
+    bridgeNotes.forEach((freq, idx) => {
+      this.playTone(freq, freq * 1.01, 0.55, 'sine', 0.055, idx * 0.065);
+    });
   }
 }
 
