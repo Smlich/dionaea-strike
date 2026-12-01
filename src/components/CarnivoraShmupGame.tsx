@@ -1751,7 +1751,7 @@ export function CarnivoraShmupGame({
                           A
                         </span>
                       )}
-                      <span>Iniciar Misión</span>
+                      <span>Start</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
 
